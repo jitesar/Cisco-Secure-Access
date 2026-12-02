@@ -1,4 +1,17 @@
 'use strict';
+function retentionNotes(snapshot,translate){
+  const window=snapshot.retention;
+  if(!window?.fullHours)return [];
+  const notes=snapshot.retentionPending?[translate('retentionPending')]:[];
+  const asOf=snapshot.retentionAsOf?Date.parse(snapshot.retentionAsOf):Date.now();
+  const age=(asOf-Date.parse(snapshot.query.get('from')))/3600000;
+  if(age>window.fullHours&&window.trackedHours>window.fullHours){
+    notes.push(translate('retentionPartial',{full:window.fullHours,extended:window.trackedHours}));
+    notes.push([...window.trackedIdentities,window.trackedIPs].filter(Boolean).join(', '));
+  }
+  if(age>window.trackedHours)notes.push(translate('retentionOutside',{hours:window.trackedHours}));
+  return notes;
+}
 // Export the rendered snapshot. Never read connection settings or unsaved filters.
 function reportDocument(snapshot, translate, generated=new Date()) {
   const q=snapshot.query, totals=snapshot.totals;
@@ -32,6 +45,7 @@ function reportDocument(snapshot, translate, generated=new Date()) {
     [translate('reportSessionNote')],
     [translate('reportPrecision')],
   ];
+  for(const note of retentionNotes(snapshot,translate))rows.push([note]);
   if(snapshot.classification){
     rows.push([], [translate('classificationTitle')], [translate('classificationHint')],
       [translate('trafficType'),translate('reportRecords'),translate('reportTotalBytes')]);

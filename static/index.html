@@ -3,14 +3,14 @@
 <body>
 <header><a class="brand" href="/">▥ <span>CSA<span class="brandlight"> / Traffic</span></span></a><div class="header-tools"><button type="button" id="open-settings" class="secondary" data-i18n="settingsButton">Nastavení S3</button><span class="local"><i></i><span data-i18n="local">Lokální aplikace · S3</span></span><div class="languages" role="group" aria-label="Jazyk / Language"><button type="button" data-lang="cs" lang="cs" aria-pressed="true">Čeština</button><button type="button" data-lang="en" lang="en" aria-pressed="false">English</button></div></div></header>
 <main>
-<section class="heading"><div><p class="eyebrow">CISCO SECURE ACCESS</p><h1 data-i18n="heading">Přenosy přes CSA. V detailu.</h1><p class="subtitle" data-i18n="subtitle">Objem dat podle sítě, identity a času.</p></div><div class="syncbox"><button id="sync" class="primary" data-i18n="loadLogs">↻ Načíst nové logy</button><span id="syncstatus" aria-live="polite" data-i18n="ready">Připraveno k načtení</span></div></section>
+<section class="heading"><div><p class="eyebrow">CISCO SECURE ACCESS</p><h1 data-i18n="heading">Přenosy přes CSA. V detailu.</h1><p class="subtitle" data-i18n="subtitle">Objem dat podle sítě, identity a času.</p></div><div class="syncbox"><button id="sync" class="primary" data-i18n="loadLogs">↻ Načíst nové logy</button><span id="syncstatus" aria-live="polite" data-i18n="ready">Připraveno k načtení</span><strong id="sync-eta" hidden></strong></div></section>
 <div id="load-activity" class="load-activity"><progress aria-labelledby="load-stage"></progress><strong id="load-stage" role="status" data-i18n="loadSettingsStage">Načítám místní nastavení…</strong><span id="load-elapsed" aria-hidden="true"></span></div>
 <section id="setupbanner" class="historybox" hidden><strong data-i18n="setupRequired">Nejprve připoj S3 úložiště.</strong><p data-i18n="settingsFirst">Zadej S3 cestu a klíče v nastavení. Konfigurace v terminálu není potřeba.</p><button type="button" id="setup-button" class="primary" data-i18n="settingsButton">Nastavení S3</button></section>
 <p id="connectiontoast" class="connectiontoast" role="status" hidden data-i18n="settingsSaved">Připojení bylo uloženo. Načítám logy.</p>
 <form id="filters" class="panel filters"><fieldset id="filtercontrols" disabled>
 <div class="sourcebar"><div class="tabs" role="group" aria-label="Zdroj měření" data-i18n-aria="sourceGroup"><button type="button" class="tab active" data-source="firewall" data-i18n="firewall">Cloud Firewall</button><button type="button" class="tab" data-source="proxy" data-i18n="proxy">Web proxy</button></div><span id="sourcedesc" data-i18n="sourceFirewall">Přenosy síťových relací</span></div>
 <div class="filtergrid"><label><span data-i18n="filterBy">Filtrovat podle</span><select id="mode"><option value="all" data-i18n="allSources">Všechny zdroje</option><option value="subnet" data-i18n="ipNetworks">IP adresy / sítě</option><option value="identity" data-i18n="identity">Identita</option></select></label>
-<label id="subnetfield" hidden><span data-i18n="ipNetworks">IP adresy / sítě</span><textarea id="subnet" rows="2" placeholder="10.20.0.0/16, 10.30.0.1-10.30.0.50&#10;10-11.30-33.1-2.3-50" spellcheck="false" aria-describedby="iphelp"></textarea><small id="iphelp" data-i18n="ipHelp">IP, CIDR, rozsah adres či oktetů (např. 10-11.30-33.1-2.3-50). Položky odděl čárkou, středníkem, mezerou nebo novým řádkem.</small></label>
+<label id="subnetfield" hidden><small id="iphelp" data-i18n="ipHelp">IP, CIDR, rozsah adres či oktetů (např. 10-11.30-33.1-2.3-50). Položky odděl čárkou, středníkem, mezerou nebo novým řádkem.</small><span id="subnet-label" data-i18n="ipNetworks">IP adresy / sítě</span><textarea id="subnet" rows="1" aria-labelledby="subnet-label" placeholder="10.20.0.0/16, 10.30.0.1-10.30.0.50" spellcheck="false" aria-describedby="iphelp"></textarea></label>
 <label id="identityfield" hidden><span data-i18n="identity">Identita</span><select id="identity"><option value="" data-i18n="chooseIdentity">Vyber identitu</option></select></label>
 <label><span data-i18n="trafficType">Druh provozu</span><select id="scope"><option value="all" data-i18n="allTraffic">Veškerý zaznamenaný</option><option value="internet" data-i18n="internet">Internet</option><option value="private" data-i18n="private">Private Access</option><option value="unknown" data-i18n="unknownTraffic">Nerozlišený provoz</option></select></label>
 <div class="interval-field"><span id="from-label" data-i18n="from">Od</span><div><input type="datetime-local" id="from" aria-labelledby="from-label" required><input type="text" id="from-cs" aria-labelledby="from-label" placeholder="DD. MM. RRRR HH:MM" hidden><button type="button" id="from-picker" aria-label="Vybrat datum a čas (Od)" title="Vybrat datum a čas" hidden>▦</button></div></div><div class="interval-field"><span id="to-label" data-i18n="to">Do</span><div><input type="datetime-local" id="to" aria-labelledby="to-label" required><input type="text" id="to-cs" aria-labelledby="to-label" placeholder="DD. MM. RRRR HH:MM" hidden><button type="button" id="to-picker" aria-label="Vybrat datum a čas (Do)" title="Vybrat datum a čas" hidden>▦</button></div></div><button type="submit" class="primary apply" data-i18n="showTraffic">Zobrazit přenosy →</button></div>
@@ -23,7 +23,7 @@
 <button type="button" id="unknown-rules" class="secondary" data-i18n="unknownRules"></button>
 <div id="ranking-activity" hidden><progress aria-labelledby="rule-ranking"></progress><span id="ranking-elapsed" aria-hidden="true"></span></div>
 <p id="rule-ranking" role="status"></p><button type="button" id="open-policy-lookup" class="secondary" data-i18n="policyLookup" hidden></button></details>
-<div class="presets"><span data-i18n="quickSelect">Rychlý výběr</span><button type="button" data-hours="1"><span data-i18n="hour1">1 hodina</span><span class="preset-span" hidden><meter min="0" max="100" aria-hidden="true"></meter><small></small></span></button><button type="button" data-hours="24" class="selected"><span data-i18n="hours24">24 hodin</span><span class="preset-span" hidden><meter min="0" max="100" aria-hidden="true"></meter><small></small></span></button><button type="button" data-hours="72"><span data-i18n="days3">3 dny</span><span class="preset-span" hidden><meter min="0" max="100" aria-hidden="true"></meter><small></small></span></button><button type="button" data-hours="168"><span data-i18n="days7">7 dní</span><span class="preset-span" hidden><meter min="0" max="100" aria-hidden="true"></meter><small></small></span></button><button type="button" data-hours="720"><span data-i18n="days30">30 dní</span><span class="preset-span" hidden><meter min="0" max="100" aria-hidden="true"></meter><small></small></span></button><span class="timezone" data-i18n="timezone">Časy: {zone}</span></div>
+<div class="presets"><span data-i18n="quickSelect">Rychlý výběr</span><button type="button" data-hours="1"><span data-i18n="hour1">1 hodina</span><span class="preset-span" hidden><meter min="0" max="100" aria-hidden="true"></meter><small></small></span></button><button type="button" data-hours="24" class="selected"><span data-i18n="hours24">24 hodin</span><span class="preset-span" hidden><meter min="0" max="100" aria-hidden="true"></meter><small></small></span></button><button type="button" data-hours="72"><span data-i18n="days3">3 dny</span><span class="preset-span" hidden><meter min="0" max="100" aria-hidden="true"></meter><small></small></span></button><button type="button" data-hours="168"><span data-i18n="days7">7 dní</span><span class="preset-span" hidden><meter min="0" max="100" aria-hidden="true"></meter><small></small></span></button><button type="button" data-hours="336"><span data-i18n="weeks2">2 týdny</span><span class="preset-span" hidden><meter min="0" max="100" aria-hidden="true"></meter><small></small></span></button><button type="button" data-hours="504"><span data-i18n="weeks3">3 týdny</span><span class="preset-span" hidden><meter min="0" max="100" aria-hidden="true"></meter><small></small></span></button><button type="button" data-hours="720"><span data-i18n="month1">1 měsíc</span><span class="preset-span" hidden><meter min="0" max="100" aria-hidden="true"></meter><small></small></span></button><span class="timezone" data-i18n="timezone">Časy: {zone}</span></div>
 <p id="preset-hint" class="saved-filter-hint" data-i18n="presetHistoryHint" hidden></p>
 <div class="saved-filters">
 <label><span data-i18n="savedFiltersTitle">Uložené filtry</span><select id="saved-filter-select"><option value="" data-i18n="savedFilterChoose">Vyber uložený filtr</option></select></label>
@@ -36,7 +36,7 @@
 <p id="saved-filter-message" class="saved-filter-hint" role="status" aria-live="polite"></p>
 </fieldset></form>
 <p class="intervalhint" data-i18n="intervalHint">Vlastní interval nastav v polích Od a Do, kdekoliv v posledních 30 dnech.</p>
-<div class="historybox" id="historybox" hidden aria-live="polite"><strong id="historyinfo" data-i18n="checkingHistory">Ověřuji dostupnou historii…</strong><p id="historydetail"></p></div>
+<div class="historybox" id="historybox" hidden aria-live="polite"><strong id="historyinfo" data-i18n="checkingHistory">Ověřuji dostupnou historii…</strong><p id="historydetail"></p><div id="history-tiers"></div></div>
 <div id="error" class="error" role="alert" hidden></div>
 <div class="notice" id="notice" data-i18n="notice">Firewall a web proxy jsou samostatná měření. Jejich objemy nesčítáme, protože se provoz může překrývat.</div>
 <section class="report-exports" aria-label="Export report" data-i18n-aria="reportExport"><div><strong data-i18n="reportExport">Export reportu</strong><p data-i18n="reportExportHint">Export aktuálně zobrazeného reportu včetně filtrů a souhrnu.</p></div><div class="export-actions"><button id="export" type="button" class="secondary" disabled data-report-format="csv">CSV</button><button type="button" class="secondary" disabled data-report-format="xls">Excel (.xls)</button><button type="button" class="secondary" disabled data-report-format="pdf">PDF</button></div></section>
@@ -88,8 +88,14 @@
   </details>
   <form id="sync-window-form" class="time-zone-settings">
     <h3 data-i18n="syncWindowTitle">Synchronizace a místní data</h3>
-    <label><span data-i18n="syncWindowLabel">Počet dní zpět (1–30)</span><input type="number" id="sync-days" min="1" max="30" step="1" required value="30"></label>
-    <p class="settings-hint" data-i18n="syncWindowHint">Příští načtení logů projde jen složky S3 pro zvolené období. Starší uložené přenosy můžeš odstranit samostatně.</p>
+    <label><span data-i18n="fullRetention"></span><select id="full-hours"><option value="1" data-i18n="hour1">1 h</option><option value="24" data-i18n="hours24">24 h</option><option value="72" data-i18n="days3">72 h</option><option value="168" data-i18n="days7">168 h</option><option value="336" data-i18n="weeks2">2 týdny</option><option value="504" data-i18n="weeks3">3 týdny</option><option value="720" data-i18n="month1">1 měsíc</option></select></label>
+    <label><span data-i18n="watchHistory"></span><select id="tracked-hours"><option value="0" data-i18n="noExtension"></option><option value="1" data-i18n="hour1">1 h</option><option value="24" data-i18n="hours24">24 h</option><option value="72" data-i18n="days3">72 h</option><option value="168" data-i18n="days7">168 h</option><option value="336" data-i18n="weeks2">2 týdny</option><option value="504" data-i18n="weeks3">3 týdny</option><option value="720" data-i18n="month1">1 měsíc</option></select></label>
+    <div id="watch-fields" hidden>
+      <label><span data-i18n="watchLabels"></span><textarea id="watch-labels" rows="2"></textarea></label>
+      <label><span data-i18n="watchIPs"></span><textarea id="watch-ips" rows="2"></textarea></label>
+    </div>
+    <p class="settings-hint" data-i18n="retentionHint"></p>
+    <p class="settings-hint" id="disk-capacity"></p>
     <div class="settings-actions"><button type="submit" id="window-save" class="secondary" data-i18n="saveWindow">Uložit období</button>
     <button type="button" id="window-prune" class="secondary" data-i18n="pruneWindow">Vyčistit starší místní data</button></div>
     <progress id="prune-progress" aria-labelledby="window-message" hidden></progress>
@@ -123,7 +129,10 @@
     </fieldset></form>
     <p id="backup-message" class="settings-message" role="status" aria-live="polite" hidden></p>
   </details>
-  <form id="settings-form" autocomplete="off"><fieldset id="settings-fields">
+  <form id="settings-form" class="time-zone-settings" aria-labelledby="s3-section-title" autocomplete="off">
+    <h3 id="s3-section-title" data-i18n="s3Section">Připojení k S3 a umístění databáze</h3>
+    <p id="first-sync-hint" class="settings-hint" data-i18n="firstSyncHint" hidden></p>
+    <fieldset id="settings-fields">
     <label class="full"><span data-i18n="cacheFolder"></span><input id="cache-directory" type="text" autocomplete="off" spellcheck="false"><small data-i18n="cacheFolderHint"></small><small id="database-path"></small></label>
     <label class="full"><span data-i18n="settingsPath">S3 Data Path</span><input id="settings-path" type="text" placeholder="s3://bucket/customer-prefix/" required spellcheck="false" autocomplete="off"></label>
     <label class="full"><span data-i18n="settingsRegion">AWS region</span><input id="settings-region" type="text" placeholder="eu-central-1" required spellcheck="false" autocomplete="off"></label>
@@ -131,9 +140,10 @@
     <label><span data-i18n="settingsSecret">Secret Access Key</span><input id="settings-secret" type="password" autocomplete="off" spellcheck="false"></label>
     <p class="full settings-hint" id="settings-keyhint"></p>
     <p class="full settings-storage" data-i18n="settingsStorage">Klíče se ukládají lokálně mimo aplikaci a export. Uložené hodnoty se v prohlížeči nezobrazují.</p>
-    <div class="full settings-actions"><button id="settings-test" type="button" class="secondary" data-i18n="settingsTest">Otestovat spojení</button><button type="submit" id="settings-save" class="primary" data-i18n="settingsSave">Uložit a připojit</button></div>
-  </fieldset></form>
-  <p id="settings-message" class="settings-message" role="status" aria-live="polite" hidden></p>
+    <div class="full settings-actions"><button id="settings-test" type="button" class="secondary" data-i18n="settingsTest">Otestovat spojení</button><button type="submit" id="settings-save" class="primary" data-i18n="settingsSave">Uložit připojení k S3</button></div>
+    </fieldset>
+    <p id="settings-message" class="settings-message" role="status" aria-live="polite" hidden></p>
+  </form>
 </dialog>
 <dialog id="transfers-dialog" aria-labelledby="transfers-title" aria-describedby="transfers-context">
   <div class="settings-head"><div><p class="eyebrow">CISCO SECURE ACCESS</p><h2 id="transfers-title"></h2></div><button id="transfers-close" type="button" class="settings-close" data-i18n-aria="transferClose" aria-label="Zavřít přenosy">×</button></div>

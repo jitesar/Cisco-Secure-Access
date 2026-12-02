@@ -37,6 +37,7 @@ const run=script=>vm.runInContext(script,context),snapshot=()=>JSON.parse(memory
   get('#saved-filter-select').value='Custom identity';get('#saved-filter-delete').handlers.click();assert.equal(snapshot().length,1);assert.equal(get('#saved-filter-message').textContent,'savedFilterDeleted');
   get('#saved-filter-name').value='';run('saveSearchFilter()');assert.equal(get('#saved-filter-message').textContent,'savedFilterNameRequired');
   const valid=snapshot()[0];assert.throws(()=>context.validateSavedFilters([valid,valid]));
+  for(const hours of [336,504])assert.doesNotThrow(()=>context.validateSavedFilters([{...valid,hours}]));
   for(const changes of [{hours:999},{source:'invalid'},{from:'invalid'},{mode:'invalid'},{scope:'invalid'},{name:''}])assert.throws(()=>context.validateSavedFilters([{...valid,...changes}]));
   readFail=true;run('initializeSavedFilters()');assert.equal(get('#saved-filter-message').textContent,'savedFiltersStorageRead');
   console.log('Saved filters: create, update, persistence, relative/custom time, identities, expiry, deletion, storage failures and validation OK');

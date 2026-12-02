@@ -4,9 +4,29 @@ let source='firewall', current=null, loading=false, wasRunning=false, requestNo=
 let activeError='',lastStatus=null;
 let topSort='total',topDirection='desc';
 let historyPreview=null, activityStarted=performance.now(), activityTimer;
-function setActivity(key){
+let activeProgress=null;
+function setActivity(key,progressId=null){
   const box=$('#load-activity');
   clearInterval(activityTimer);
+  activeProgress=progressId;
+  const bar=box.querySelector('progress');
+  bar.removeAttribute('value');
+  let estimate='',polling=false;
+  async function poll(){
+    if(polling||!progressId)return;
+    polling=true;
+    try{
+      const data=await api('/api/report-progress?id='+progressId);
+      if(activeProgress!==progressId||!data.total)return;
+      bar.max=data.total;bar.value=data.done;
+      if(data.remaining!=null){
+        const seconds=Math.max(1,data.remaining);
+        const time=seconds<60?seconds+' s':Math.ceil(seconds/60)+' min';
+        estimate=t('reportTimeLeft',{time});
+      }
+    }catch{/* Timing is optional; the report request handles its own errors. */}
+    finally{polling=false}
+  }
   if(!key){box.hidden=true;return}
   if(box.hidden||key==='loadSettingsStage')activityStarted=performance.now();
   box.hidden=false;
@@ -14,7 +34,9 @@ function setActivity(key){
   $('#load-stage').textContent=t(key);
   function tick(){
     const seconds=Math.floor((performance.now()-activityStarted)/1000);
-    $('#load-elapsed').textContent=seconds>=1?fmt.format(seconds)+' s':'';
+    const elapsed=fmt.format(seconds)+' s';
+    $('#load-elapsed').textContent=progressId?[elapsed,estimate||t('estimatingReport')].join(' · '):seconds>=1?elapsed:'';
+    if(seconds%2===0&&seconds>0)void poll();
   }
   tick();
   activityTimer=setInterval(tick,1000);
@@ -71,8 +93,10 @@ async function load(){
       }catch{/* The full report also includes authoritative bounds. */}
     }
     if(request!==requestNo)return;
-    setActivity('loadReportStage');
+    const progressId=crypto.randomUUID();
+    setActivity('loadReportStage',progressId);
     const reportQuery=new URLSearchParams(query);
+    reportQuery.set('progressId',progressId);
     reportQuery.set('topLimit',$('#top-limit').options[$('#top-limit').options.length-1].value);
     const data=await api('/api/report?'+reportQuery);
     if(request!==requestNo)return;
@@ -93,7 +117,8 @@ async function load(){
 }
 function render(){const d=current,totals=d.totals,total=totals.sent+totals.received;$('#total').textContent=bytes(total);$('#received').textContent=bytes(totals.received);$('#sent').textContent=bytes(totals.sent);$('#recordcount').textContent=t('recordCount',{n:fmt.format(totals.records)});const seconds=(new Date(d.query.get('to'))-new Date(d.query.get('from')))/1000;$('#rate').textContent=rate(total*8/seconds);$('#rxhint').textContent=source==='proxy'?'Response Size':'Bytes Received';$('#txhint').textContent=source==='proxy'?'Request Size':'Bytes Sent';
 const selected=$('#identity').value;$('#identity').replaceChildren(new Option(t('chooseIdentity'),''),...[...new Set([...d.identities,...(selected?[selected]:[])])].map(x=>new Option(x,x)));$('#identity').value=selected;
-let note=t('notice');if(totals.unknown)note+=' '+t('unknownNote',{n:fmt.format(totals.unknown)});if(totals.missing)note+=' '+t('missingNote',{n:fmt.format(totals.missing)});$('#notice').textContent=note;
+let note=t('notice');if(totals.unknown)note+=' '+t('unknownNote',{n:fmt.format(totals.unknown)});if(totals.missing)note+=' '+t('missingNote',{n:fmt.format(totals.missing)});note+=' '+retentionNotes(d,t).join(' ');
+$('#notice').textContent=note;
 renderClassification(d);renderHistory(d);$('#empty').hidden=totals.records!==0;$('#chartcaption').textContent=timefmt.format(new Date(d.query.get('from')))+' — '+timefmt.format(new Date(d.query.get('to')))+' · '+t('hourly');
 renderTop();
 $('#coverage').textContent=d.coverage.records?t('cacheRange',{from:timefmt.format(new Date(d.coverage.from*1000)),to:timefmt.format(new Date(d.coverage.to*1000)),n:fmt.format(d.coverage.records)}):t('cacheHint');updateExportButtons();draw()}
@@ -206,15 +231,59 @@ for(const button of document.querySelectorAll('[data-top-sort]'))button.addEvent
   topDirection=topSort===key?(topDirection==='asc'?'desc':'asc'):(key==='ip'?'asc':'desc');topSort=key;
   if(current)renderTop();
 });
+function renderHistoryTiers(d){
+  const node=$('#history-tiers');
+  node.replaceChildren();
+  const c=d.coverage,w=d.retention;
+  if(!w)return;
+  if(d.retentionPending){node.textContent=t('retentionPending');return}
+  function line(label,records,from,to){
+    const row=document.createElement('p');
+    const title=document.createElement('strong');
+    title.textContent=label;
+    row.append(title,' · '+t('recordCount',{n:fmt.format(records)}));
+    if(records)row.append(' · '+rangefmt.format(new Date(from*1000))+' — '+rangefmt.format(new Date(to*1000)));
+    node.append(row);
+  }
+  const extended=c.extended;
+  if(!extended&&w.trackedHours>w.fullHours)return;
+  line(t('storedFull'),c.records-(extended?.records||0),extended?extended.firstFull:c.from,c.to);
+  if(extended){
+    line(t('storedExtended'),extended.records,c.from,extended.lastExtended);
+    const selection=document.createElement('p');
+    selection.textContent=t('watchedSources')+' '+[...w.trackedIdentities,w.trackedIPs].filter(Boolean).join(', ');
+    node.append(selection);
+  }
+}
 function renderHistory(d){if(d.query.get('source')!==source)return;
-historyPreview={coverage:d.coverage,query:d.query};$('#historybox').hidden=false;updatePresetHistory(d.coverage);
+historyPreview={coverage:d.coverage,query:d.query,retention:d.retention,retentionPending:d.retentionPending};renderHistoryTiers(historyPreview);$('#historybox').hidden=false;updatePresetHistory(d.coverage);
 const c=d.coverage,box=$('#historybox');if(c.from==null){box.classList.add('partial');$('#historyinfo').textContent=t('noHistory');$('#historydetail').textContent=t('noHistoryHint');return}const partial=new Date(d.query.get('from')).getTime()<c.from*1000;box.classList.toggle('partial',partial);$('#historyinfo').textContent=t('historyRange',{from:rangefmt.format(new Date(c.from*1000)),to:rangefmt.format(new Date(c.to*1000))});$('#historydetail').textContent=t(partial?'partialHistory':'fullHistory')}
 function draw(){const canvas=$('#chart'),rect=canvas.getBoundingClientRect(),scale=devicePixelRatio||1;canvas.width=rect.width*scale;canvas.height=rect.height*scale;const ctx=canvas.getContext('2d');ctx.scale(scale,scale);const w=rect.width,h=rect.height,p={left:63,right:12,top:18,bottom:35};const rows=current?.series||[];const max=Math.max(1,...rows.map(x=>x.sent+x.received))*1.15;ctx.font='10px -apple-system, sans-serif';ctx.fillStyle='#95a9bf';ctx.strokeStyle='#27354a';ctx.lineWidth=1;for(let i=0;i<=4;i++){const y=p.top+(h-p.top-p.bottom)*i/4;ctx.beginPath();ctx.moveTo(p.left,y);ctx.lineTo(w-p.right,y);ctx.stroke();ctx.textAlign='right';ctx.fillText(bytes(max*(1-i/4)),p.left-9,y+3)}const dx=(w-p.left-p.right)/Math.max(rows.length,1);for(let i=0;i<rows.length;i++){const x=p.left+i*dx+dx*.12,bw=Math.max(1,dx*.76),base=h-p.bottom,ry=rows[i].received/max*(h-p.top-p.bottom),sy=rows[i].sent/max*(h-p.top-p.bottom);ctx.fillStyle='#36cdb0';ctx.fillRect(x,base-ry,bw,ry);ctx.fillStyle='#9a88ef';ctx.fillRect(x,base-ry-sy,bw,sy);if(i%Math.max(1,Math.ceil(rows.length/(w<500?3:7)))===0){ctx.fillStyle='#95a9bf';ctx.textAlign='center';ctx.fillText(timefmt.format(new Date(rows[i].ts*1000)),x+bw/2,h-10)}}canvas._geometry={p,dx,rows,w,h};canvas.setAttribute('aria-label',current?t('chartSummary',{received:bytes(current.totals.received),sent:bytes(current.totals.sent)}):t('chartAria'))}
 $('#chart').addEventListener('mousemove',e=>{const canvas=$('#chart'),g=canvas._geometry,tip=$('#tooltip');if(!g?.rows.length)return;const r=canvas.getBoundingClientRect(),x=e.clientX-r.left,i=Math.floor((x-g.p.left)/g.dx);if(i<0||i>=g.rows.length){tip.hidden=true;return}const row=g.rows[i];tip.textContent=timefmt.format(new Date(row.ts*1000))+'\n'+t('received')+': '+bytes(row.received)+'\n'+t('sent')+': '+bytes(row.sent);tip.hidden=false;tip.style.left=Math.max(0,Math.min(x+10,g.w-195))+'px';tip.style.top='10px'});$('#chart').addEventListener('mouseleave',()=>$('#tooltip').hidden=true);window.addEventListener('resize',draw);
 $('#filters').addEventListener('submit',e=>{e.preventDefault();load()});$('#mode').addEventListener('change',()=>{$('#subnetfield').hidden=$('#mode').value!=='subnet';$('#identityfield').hidden=$('#mode').value!=='identity'});document.querySelectorAll('[data-hours]').forEach(b=>b.addEventListener('click',()=>{preset(+b.dataset.hours);load()}));document.querySelectorAll('[data-source]').forEach(b=>b.addEventListener('click',()=>{source=b.dataset.source;activeConnectionFilters={};document.querySelectorAll('[data-source]').forEach(t=>t.classList.toggle('active',t===b));$('#sourcedesc').textContent=t(source==='proxy'?'sourceProxy':'sourceFirewall');$('#scope').value='all';$('#scope').disabled=source==='proxy';if($('#mode').value==='identity'){$('#mode').value='all';$('#identityfield').hidden=true;}$('#identity').value='';load()}));
 $('#sync').addEventListener('click',async()=>{try{error('');await api('/api/sync',{method:'POST'});wasRunning=true;await status()}catch(e){error(e.message)}});
+let syncSample=null;
+function renderSyncEstimate(s){
+  const node=$('#sync-eta');
+  const importing=s.running&&s.phase==='downloading'&&s.processed<s.total;
+  node.hidden=!importing;
+  if(!importing){syncSample=null;return}
+  const now=performance.now();
+  if(!syncSample||syncSample.total!==s.total||s.processed<syncSample.last){
+    syncSample={started:now,initial:s.processed,last:s.processed,total:s.total};
+  }
+  syncSample.last=s.processed;
+  const completed=s.processed-syncSample.initial;
+  if(!completed){node.textContent=t('estimatingReport');return}
+  const seconds=Math.max(1,Math.ceil((now-syncSample.started)/1000*(s.total-s.processed)/completed));
+  let time=seconds+' s';
+  if(seconds>=3600)time=Math.floor(seconds/3600)+' h '+Math.floor(seconds%3600/60)+' min';
+  else if(seconds>=60)time=Math.ceil(seconds/60)+' min';
+  node.textContent=t('syncImportEta',{time});
+}
 function renderStatus(s){
   if(!s)return;
+  renderSyncEstimate(s);
   if(s.unavailable){$('#syncstatus').textContent=t('serverUnavailable');return}
   $('#sync').disabled=s.running||!connection.configured;$('#sync').textContent=t(s.running?'loadingLogs':'loadLogs');
   let text=!connection.configured?t('setupRequired'):s.error?t('importIncomplete'):s.lastSync?t('lastSync',{time:timefmt.format(new Date(s.lastSync))}):t('ready');

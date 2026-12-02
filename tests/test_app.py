@@ -37,6 +37,13 @@ class TrafficTests(unittest.TestCase):
         writer.writerows(rows)
         return gzip.compress(out.getvalue().encode())
 
+    def test_report_eta_weights_partial_hours(self):
+        updates=[]
+        query={'from':'2026-10-22T12:30:00Z','to':'2026-10-22T14:00:00Z'}
+        with patch.object(app.time,'monotonic',side_effect=[0,5,15]):
+            app.report(query,app.DB,lambda *values:updates.append(values))
+        self.assertEqual(updates,[(0,2,None),(1,2,10),(2,2,0)])
+
     def test_rule_mappings_before_scope_filter_and_across_drilldown(self):
         t=app.timestamp('2026-10-22 00:00:00')
         q={'from':'2026-10-21T00:00:00Z','to':'2026-10-22T13:00:00Z','ip':'10.1.0.1','identity':'A','scope':'internet'}
@@ -968,6 +975,67 @@ class SettingsTests(unittest.TestCase):
                     app.update_sync_window({**options,'syncDays':invalid})
             with self.assertRaisesRegex(ValueError,'saveWindowFirst'):
                 app.update_sync_window(options,prune=True)
+
+    def test_selective_sync_backfills_changed_identity_and_keeps_complete_files(self):
+        cache = app.update_connection(self.payload,save=True)
+        self.assertGreater(cache['storage']['total'],0)
+        options = dict(cacheId=cache['cacheId'],fullHours=24,trackedHours=168,
+                       trackedIdentities=['Alice'],trackedIPs='192.0.2.16/28')
+        app.update_sync_window(options)
+        self.assertEqual(app.load_settings(app.CONFIG_PATH)['trackedHours'],168)
+        self.assertEqual(app.create_backup()['settings']['trackedIPs'],options['trackedIPs'])
+        now = dt.datetime(2026,10,22,18,tzinfo=app.UTC)
+        header = 'Timestamp,Source IP,Identities,Bytes Sent,Bytes Received'
+        folders = app.PREFIX+'firewalllogs/'
+        old,recent = folders+'2026-10-19/a.csv.gz',folders+'2026-10-22/b.csv.gz'
+        blobs = {old:gzip.compress((header+'\n2026-10-19 18:00:00,192.0.2.1,Alice,1,2\n'
+                                    '2026-10-19 18:00:01,192.0.2.2,Bob,3,4\n'
+                                    '2026-10-19 18:00:02,192.0.2.17,Other,5,6\n').encode()),
+                 recent:gzip.compress((header+'\n2026-10-22 17:00:00,192.0.2.3,Other,1,1\n').encode())}
+        def ips():
+            with app.connect() as db:
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM event_details').fetchone()[0],
+                                 db.execute('SELECT COUNT(*) FROM events').fetchone()[0])
+                return {r[0] for r in db.execute('SELECT ip FROM events')}
+        with patch.object(app,'utc_now',return_value=now),patch.object(app,'S3') as client:
+            obj=client.return_value
+            obj.list.side_effect=lambda path:[(key,'same') for key in blobs if key.startswith(path)]
+            obj.download.side_effect=lambda key,path:Path(path).write_bytes(blobs[key])
+            app.ingest()
+            self.assertIsNone(app.STATE['error'])
+            self.assertEqual(ips(),{'192.0.2.1','192.0.2.17','192.0.2.3'})
+            app.ingest()
+            self.assertEqual(obj.download.call_count,2)
+            query={'from':'2026-10-19T00:00:00Z','to':now.isoformat()}
+            app.update_sync_window({**options,'trackedIdentities':['Bob']})
+            self.assertTrue(app.report(query)['retentionPending'])
+            download = obj.download.side_effect
+            obj.download.side_effect = RuntimeError('interrupted')
+            app.ingest()
+            self.assertEqual(app.STATE['error'],'interrupted')
+            self.assertTrue(app.report(query)['retentionPending'])
+            obj.download.side_effect = download
+            obj.download.reset_mock()
+            app.ingest()
+            self.assertEqual(ips(),{'192.0.2.2','192.0.2.17','192.0.2.3'})
+            self.assertEqual(obj.download.call_count,1)
+            coverage=app.report({**query,'identity':'Other'})['coverage']
+            self.assertEqual(coverage['records'],3)
+            self.assertEqual(coverage['extended']['records'],2)
+            self.assertEqual(coverage['extended']['firstFull'],app.timestamp('2026-10-22 17:00:00'))
+            self.assertEqual(coverage['extended']['lastExtended'],app.timestamp('2026-10-19 18:00:02'))
+            self.assertFalse(app.report(query)['retentionPending'])
+            app.update_sync_window({**options,'fullHours':168})
+            app.ingest()
+            self.assertEqual(len(ips()),4)
+            self.assertEqual(obj.download.call_count,2)
+            app.update_sync_window({**options,'fullHours':1,'trackedHours':1})
+            with patch.object(app,'utc_now',return_value=now.replace(day=23,hour=0,minute=15)):
+                obj.list.reset_mock()
+                app.ingest()
+                self.assertEqual(ips(),set())
+                self.assertEqual(obj.list.call_count,4)
+                self.assertEqual(obj.download.call_count,2)
 
     def test_probe_does_not_save_credentials(self):
         self.assertTrue(app.update_connection(self.payload)['ok'])

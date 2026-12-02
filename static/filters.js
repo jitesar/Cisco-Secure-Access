@@ -14,7 +14,7 @@ function validateSavedFilters(value){
       !['firewall','proxy'].includes(item.source)||!['all','subnet','identity'].includes(item.mode)||
       !['all','internet','private','unknown'].includes(item.scope)||
       typeof item.subnet!=='string'||item.subnet.length>100000||typeof item.identity!=='string'||item.identity.length>16384||
-      !(item.hours===null||[1,24,72,168,720].includes(item.hours))||
+      !(item.hours===null||[1,24,72,168,336,504,720].includes(item.hours))||
       typeof item.from!=='string'||typeof item.to!=='string'||!Number.isFinite(Date.parse(item.from))||!Number.isFinite(Date.parse(item.to)))throw Error('savedFiltersInvalid');
     names.add(item.name);
   }

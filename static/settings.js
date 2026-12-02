@@ -42,6 +42,7 @@ function setSettingsBusy(busy){
 }
 
 function showSettings(){
+  $('#first-sync-hint').hidden=connection.configured;
   ruleEditor=null;
   $('#policy-credentials').open=!connection.hasPolicyCredentials;
   $('#manual-rules').open=false;
@@ -53,7 +54,16 @@ function showSettings(){
   $('#policy-message').textContent='';
   $('#policy-ids').value=(current?.ruleRanking||[]).map(row=>row.id).filter(Boolean).slice(0,10).join(', ');
   ++ruleRequest;
-  $('#sync-days').value=connection.syncDays??30;
+  const full=connection.fullHours??(connection.syncDays??30)*24;
+  const extended=connection.trackedHours??full;
+  for(const [id,value] of [['#full-hours',full],['#tracked-hours',extended>full?extended:0]]){
+    const select=$(id);
+    if(!Array.from(select.options).some(option=>Number(option.value)===value))select.add(new Option(value+' h',value));
+    select.value=value;
+  }
+  $('#watch-labels').value=(connection.trackedIdentities||[]).join('\n');
+  $('#watch-ips').value=connection.trackedIPs||'';
+  refreshDisk();
   $('#window-message').textContent='';
   updateWindowControls();
   $('#cache-directory').value=connection.cacheDirectory||'';
@@ -76,11 +86,34 @@ function updateConnectionUI(){
   localizeBackup();
 }
 
+function windowSelection(){
+  const fullHours=Number($('#full-hours').value);
+  const trackedHours=Number($('#tracked-hours').value)||fullHours;
+  const trackedIdentities=[...new Set($('#watch-labels').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))].sort();
+  return {fullHours,trackedHours,syncDays:Math.ceil(trackedHours/24),trackedIdentities,trackedIPs:$('#watch-ips').value.trim()};
+}
+async function refreshDisk(){
+  const id=connection.cacheId;
+  const node=$('#disk-capacity');
+  node.textContent='';
+  if(!id)return;
+  try{
+    const settings=await api('/api/settings');
+    if(connection.cacheId!==id||settings.cacheId!==id)return;
+    const disk=settings.storage;
+    node.textContent=disk?t('diskUsage',{db:bytes(disk.database),free:bytes(disk.free),total:bytes(disk.total)}):t('diskUnknown');
+  }catch{node.textContent=t('diskUnknown')}
+}
 function updateWindowControls(){
-  const input=$('#sync-days');
-  input.disabled=settingsBusy;
+  const full=Number($('#full-hours').value);
+  const extended=$('#tracked-hours');
+  for(const option of extended.options)option.disabled=Number(option.value)>0&&Number(option.value)<=full;
+  if(Number(extended.value)<=full)extended.value='0';
+  $('#watch-fields').hidden=extended.value==='0';
+  for(const id of ['#full-hours','#tracked-hours','#watch-labels','#watch-ips'])$(id).disabled=settingsBusy;
   $('#window-save').disabled=settingsBusy||!connection.configured;
-  $('#window-prune').disabled=settingsBusy||!connection.configured||input.valueAsNumber!==connection.syncDays;
+  const window=windowSelection();
+  $('#window-prune').disabled=settingsBusy||!connection.configured||Object.keys(window).some(key=>JSON.stringify(connection[key])!==JSON.stringify(window[key]));
 }
 
 function monitorPrune(message){
@@ -96,7 +129,7 @@ function monitorPrune(message){
       if(state.phase==='deleting'&&state.total){
         bar.max=state.total;
         bar.value=state.done;
-        label=t('pruneDeleting',{done:fmt.format(state.done),total:fmt.format(state.total),
+        label=t(state.unit==='files'?'pruneFiles':'pruneDeleting',{done:fmt.format(state.done),total:fmt.format(state.total),
           percent:Math.floor(100*state.done/state.total)});
       }else{
         bar.removeAttribute('value');
@@ -114,22 +147,25 @@ function monitorPrune(message){
 
 async function changeWindow(prune){
   if(settingsBusy||!$('#sync-window-form').reportValidity())return;
-  const days=$('#sync-days').valueAsNumber;
-  if(prune&&!window.confirm(t('confirmPrune',{days})))return;
+  const selection=windowSelection();
+  if(prune&&!window.confirm(t('confirmRetentionPrune')))return;
   setSettingsBusy(true);
   const message=$('#window-message');
   message.textContent=t(prune?'pruningWindow':'settingsSaving');
   const stopProgress=prune?monitorPrune(message):()=>{};
   try{
     const result=await api(prune?'/api/cache/prune':'/api/settings/window',{
-      method:'POST',body:JSON.stringify({syncDays:days,cacheId:connection.cacheId})
+      method:'POST',body:JSON.stringify({...selection,cacheId:connection.cacheId})
     });
     if(prune){
       stopProgress();
       message.textContent=t('prunedWindow',{count:result.removed});
+      if(result.compactionSkipped)message.textContent+=' '+t('spaceForCompact');
+      void refreshDisk();
       void load();
     }else{
-      connection.syncDays=result.syncDays;
+      Object.assign(connection,result);
+      if(current){current.retention=result;current.retentionPending=true;render()}
       message.textContent=t('windowSaved');
     }
   }catch(e){message.textContent=translateError(e.message)}
@@ -140,7 +176,7 @@ async function initializeConnection(){
   initializeRuleEditor();
   initializePolicyLookup();
   initializeBackup();
-  $('#sync-days').addEventListener('input',()=>{updateWindowControls();$('#window-message').textContent=''});
+  $('#sync-window-form').addEventListener('input',()=>{updateWindowControls();$('#window-message').textContent=''});
   $('#window-prune').addEventListener('click',()=>changeWindow(true));
   $('#sync-window-form').addEventListener('submit',event=>{event.preventDefault();changeWindow(false)});
   $('#open-settings').addEventListener('click',showSettings);
@@ -170,8 +206,10 @@ async function initializeConnection(){
 async function submitSettings(save){
   if(settingsBusy)return;
   localizeSettings();
-  if(!$('#settings-form').reportValidity()||!$('#sync-days').reportValidity())return;
-  const payload={cacheDirectory:$('#cache-directory').value.trim(),syncDays:$('#sync-days').valueAsNumber,s3Path:$('#settings-path').value.trim(),region:$('#settings-region').value.trim(),accessKeyId:$('#settings-access').value.trim(),secretAccessKey:$('#settings-secret').value.trim()};
+  if(!$('#settings-form').reportValidity())return;
+  const firstSync=save&&!connection.configured;
+  if(firstSync&&!$('#sync-window-form').reportValidity())return;
+  const payload={cacheDirectory:$('#cache-directory').value.trim(),...(firstSync?windowSelection():{}),s3Path:$('#settings-path').value.trim(),region:$('#settings-region').value.trim(),accessKeyId:$('#settings-access').value.trim(),secretAccessKey:$('#settings-secret').value.trim()};
   setSettingsBusy(true);
   settingsFeedback(save?'settingsSaving':'settingsTesting','pending');
   try{

@@ -17,6 +17,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -94,6 +95,46 @@ def sync_days(value):
     return value
 
 
+def retention_settings(data):
+    days = sync_days(data.get('syncDays', HISTORY_DAYS))
+    if 'fullHours' not in data:
+        return {'syncDays':days}
+    full = data['fullHours']
+    extended = data.get('trackedHours', full)
+    periods = (1, *range(24, 721, 24))  # Existing installations may use any whole-day window.
+    if any(type(n) is not int or n not in periods for n in (full, extended)) or extended < full:
+        raise ValueError('invalidRetention')
+    labels = data.get('trackedIdentities', [])
+    ips = data.get('trackedIPs', '')
+    if not isinstance(labels,list) or len(labels)>1000 or any(not isinstance(x,str) or len(x)>1024 for x in labels):
+        raise ValueError('invalidRetention')
+    if not isinstance(ips,str) or len(ips)>65536:
+        raise ValueError('invalidRetention')
+    labels = sorted({x.strip() for x in labels if x.strip()})
+    ips = ips.strip()
+    parse_ip_filter(ips)
+    if extended > full and not (labels or ips):
+        raise ValueError('missingWatch')
+    return {'syncDays':(extended+23)//24,'fullHours':full,'trackedHours':extended,
+            'trackedIdentities':labels,'trackedIPs':ips}
+
+
+def disk_capacity(path):
+    if not path:
+        return None
+    try:
+        usage = shutil.disk_usage(path.parent)
+        size = 0
+        for suffix in ('','-wal','-shm','-journal'):
+            try:
+                size += Path(str(path)+suffix).stat().st_size
+            except FileNotFoundError:
+                pass
+        return {'database':size,'free':usage.free,'total':usage.total}
+    except OSError:
+        return None
+
+
 def validate_settings(data, path):
     path = Path(path).expanduser().resolve()
     if not isinstance(data,dict) or any(not isinstance(data.get(key,''),str) for key in ['s3Path','region','credentialsFile']):
@@ -124,7 +165,7 @@ def validate_settings(data, path):
         directory=str(root)
     # Keep different tenants in separate caches, even after changing configuration.
     fingerprint = hashlib.sha256((region+'\n'+bucket+'\n'+prefix).encode()).hexdigest()[:16]
-    return {'syncDays':sync_days(data.get('syncDays', HISTORY_DAYS)), 'bucket': bucket, 'prefix': prefix, 'region': region, 'credentials': credentials.resolve(), 'cacheDirectory':directory, 'database': root / fingerprint / 'traffic.sqlite'}
+    return {**retention_settings(data), 'bucket': bucket, 'prefix': prefix, 'region': region, 'credentials': credentials.resolve(), 'cacheDirectory':directory, 'database': root / fingerprint / 'traffic.sqlite'}
 
 
 def cache_id(settings):
@@ -147,7 +188,8 @@ def public_settings():
             'defaultCacheDirectory':str(CONFIG_PATH.parent/'cache') if CONFIG_PATH else '',
             'databasePath':str(settings['database']) if settings else '',
             'cacheId': cache_id(settings) if settings else None,
-            'syncDays': (settings or {}).get('syncDays', HISTORY_DAYS),
+            **retention_settings(settings or {}),
+            'storage':disk_capacity(settings['database']) if settings else None,
             's3Path': 's3://'+settings['bucket']+'/'+settings['prefix'] if settings else '',
             'region': settings['region'] if settings else 'eu-central-1',
             'hasPolicyCredentials': bool(settings and policy_key_path(settings).is_file()),
@@ -170,7 +212,7 @@ def create_backup():
         return {
             'format':'csa-traffic-settings', 'version':1,
             'createdAt':utc_now().isoformat(),
-            'settings':{'syncDays':settings.get('syncDays', HISTORY_DAYS),'s3Path':'s3://'+settings['bucket']+'/'+settings['prefix'],'region':settings['region']},
+            'settings':{**retention_settings(settings),'s3Path':'s3://'+settings['bucket']+'/'+settings['prefix'],'region':settings['region']},
             'credentials':{'accessKeyId':values['accessKeyId'],'secretAccessKey':values['secretAccessKey']},
         }
 
@@ -186,7 +228,7 @@ def restore_backup(data):
     # A restore may not silently fall back to the current machine's saved keys.
     if any(not isinstance(value,str) or not value.strip() for value in candidate.values()):
         raise ValueError('backupInvalid')
-    candidate['syncDays']=sync_days(settings.get('syncDays', HISTORY_DAYS))
+    candidate.update(retention_settings(settings))
     result=update_connection(candidate,save=True)
     preferences=data.get('preferences')
     if isinstance(preferences,dict) and preferences.get('language') in ['cs','en']:
@@ -213,7 +255,7 @@ def connection_candidate(data):
         if str(error)=='cachePathInvalid':
             raise
         raise ValueError('settingsInvalid') from None
-    settings['syncDays'] = sync_days(data.get('syncDays', (ACTIVE_SETTINGS or {}).get('syncDays', HISTORY_DAYS)))
+    settings.update(retention_settings(data if 'syncDays' in data or 'fullHours' in data else ACTIVE_SETTINGS or {}))
     access, secret = data.get('accessKeyId','').strip(), data.get('secretAccessKey','').strip()
     old = ACTIVE_SETTINGS
     if not access and not secret:
@@ -263,7 +305,7 @@ def update_connection(data, save=False):
             credential_path = settings['credentials']
             credential_ref = credential_path.name if credential_path.parent == CONFIG_PATH.parent else str(credential_path)
             try:
-                write_private_json(CONFIG_PATH, {'cacheDirectory':settings['cacheDirectory'],'syncDays':settings['syncDays'],'s3Path':'s3://'+settings['bucket']+'/'+settings['prefix'], 'region':settings['region'], 'credentialsFile':credential_ref})
+                write_private_json(CONFIG_PATH, {'cacheDirectory':settings['cacheDirectory'],**retention_settings(settings),'s3Path':'s3://'+settings['bucket']+'/'+settings['prefix'], 'region':settings['region'], 'credentialsFile':credential_ref})
             except Exception:
                 if staged:
                     staged.unlink(missing_ok=True)
@@ -403,6 +445,7 @@ def connect(database=None):
       CREATE TABLE IF NOT EXISTS event_details (
         file TEXT, rownum INTEGER, details TEXT NOT NULL, PRIMARY KEY(file,rownum));
       CREATE TABLE IF NOT EXISTS omitted_history (file TEXT PRIMARY KEY, newest REAL NOT NULL);
+      CREATE TABLE IF NOT EXISTS omission_policy (file TEXT PRIMARY KEY, policy TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS detailed_files (key TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT);
     ''')
@@ -455,7 +498,7 @@ def identity_values(value):
 DETAIL_FIELDS = set('timestamp direction protocol sourceip sourceport destinationip destinationport fqdns hostname servername action ruleid rulesetid firstpackettimestamp lastpackettimestamp packetssent packetsreceived bytessent bytesreceived destinationcountry sourcecountry awsregion datacenter appid applicationids applicationentityname privateappgroupid privateflow trafficsource internalclientip externalclientip requestmethod url statuscode contenttype requestsize responsesize responsebodysize identities policyidentitylabel identitytypes identitytype fwblockreason forwardingmethod egressip egress'.split())
 
 
-def parse_log(blob, source, key, details=None):
+def parse_log(blob, source, key, details=None, retain=None):
     raw = io.BytesIO(blob) if isinstance(blob, (bytes,bytearray)) else open(blob,'rb')
     with raw, io.TextIOWrapper(gzip.GzipFile(fileobj=raw), encoding='utf-8-sig', newline='') as stream:
         # Cisco v10 positional fields; only exact documented widths are accepted.
@@ -498,6 +541,8 @@ def parse_log(blob, source, key, details=None):
             flow = get('privateflow').lower()
             scope = ('private' if flow == 'true' else 'internet' if flow == 'false' else 'unknown') if source == 'firewall' else 'internet'
             identities = identity_values(get('identities') or get('policyidentitylabel'))
+            if retain and not retain(ts,ip,identities):
+                continue
             result.append((key, index, source, ts, ip, json.dumps(identities, ensure_ascii=False), sent, received, scope))
             if details is not None:
                 fields = {name: value.strip() for name, value in row.items() if name in DETAIL_FIELDS and value.strip()}
@@ -619,6 +664,62 @@ def prune_status():
     return state
 
 
+class Retention:
+    def __init__(self, settings, now):
+        config = retention_settings(settings)
+        self.hours = config.get('trackedHours', config['syncDays']*24)
+        self.cutoff = now.timestamp()-3600*self.hours
+        self.full = now.timestamp()-3600*config.get('fullHours',self.hours)
+        self.labels = set(config.get('trackedIdentities',[]))
+        self.ranges = parse_ip_filter(config.get('trackedIPs',''))
+        self.signature = hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
+
+    def watched(self, ip, labels):
+        return bool(self.labels.intersection(labels) or (self.ranges and matches_ip(ip,self.ranges)))
+
+    def keep(self, ts, ip, labels):
+        return ts>=self.full or (ts>=self.cutoff and self.watched(ip,labels))
+
+
+def trim_retention(db, policy, progress=False):
+    # Commit each file independently. Its omission marker and rows must agree even after interruption.
+    db.create_function('watched',2,lambda ip,labels:int(policy.watched(ip,json.loads(labels))))
+    where = 'file=? AND ts<? AND (ts<? OR NOT watched(ip,identities))'
+    removed = 0
+    marker = db.execute("SELECT value FROM metadata WHERE key='retentionTrim'").fetchone()
+    previous = json.loads(marker[0]) if marker else {}
+    bounds = [(0,policy.full)]
+    if previous.get('policy')==policy.signature and previous['full']<=policy.full:
+        bounds = [(previous['full'],policy.full),(previous['cutoff'],policy.cutoff)]
+    files = set()
+    for lo,hi in bounds:
+        files.update(row[0] for row in db.execute("SELECT DISTINCT file FROM events WHERE source IN ('firewall','proxy') AND ts>=? AND ts<?",(lo,hi)))
+    if progress:
+        prune_phase('deleting',done=0,total=len(files),unit='files')
+    for index,key in enumerate(files):
+        if progress:
+            with LOCK:
+                PRUNE_PROGRESS['done'] = index
+        args = (key,policy.full,policy.cutoff)
+        with db:
+            count,newest = db.execute('SELECT COUNT(*),MAX(ts) FROM events WHERE '+where,args).fetchone()
+            if not count:
+                continue
+            prior = db.execute('SELECT newest,policy FROM omitted_history LEFT JOIN omission_policy USING(file) WHERE file=?',(key,)).fetchone()
+            db.execute('DELETE FROM event_details WHERE file=? AND rownum IN (SELECT rownum FROM events WHERE '+where+')',(key,*args))
+            db.execute('DELETE FROM events WHERE '+where,args)
+            db.execute('INSERT OR REPLACE INTO omitted_history VALUES (?,?)',(key,max(newest,prior[0]) if prior else newest))
+            compatible = not prior or prior[0]<policy.cutoff or prior[1]==policy.signature
+            db.execute('INSERT OR REPLACE INTO omission_policy VALUES (?,?)',(key,policy.signature if compatible else ''))
+            db.execute("INSERT INTO metadata VALUES ('cacheRevision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1")
+            db.execute("DELETE FROM metadata WHERE key='retentionSync' AND value<>?",(policy.signature,))
+            removed += count
+    with db:
+        db.execute("INSERT OR REPLACE INTO metadata VALUES ('retentionTrim',?)",
+                   (json.dumps(dict(policy=policy.signature,full=policy.full,cutoff=policy.cutoff)),))
+    return removed
+
+
 def prune_cache(cutoff):
     prune_phase('counting')
     try:
@@ -631,6 +732,7 @@ def prune_cache(cutoff):
                 removed = 0
                 prune_phase('deleting', done=0, total=total)
                 for key, count, newest in files:
+                    db.execute('DELETE FROM omission_policy WHERE file=?',(key,))
                     db.execute("""INSERT INTO omitted_history VALUES (?,?)
                                   ON CONFLICT(file) DO UPDATE SET newest=MAX(newest,excluded.newest)""",
                                (key,newest))
@@ -659,7 +761,8 @@ def prune_cache(cutoff):
 def update_sync_window(data, prune=False):
     if not isinstance(data, dict):
         raise ValueError('invalidSyncDays')
-    days = sync_days(data.get('syncDays'))
+    window = retention_settings(data)
+    days = window['syncDays']
     with SETTINGS_LOCK, settings_runtime():
         with LOCK:
             if STATE['running']:
@@ -671,13 +774,36 @@ def update_sync_window(data, prune=False):
         if not prune:
             with CONFIG_PATH.open(encoding='utf-8') as handle:
                 config = json.load(handle)
-            config['syncDays'] = days
+            for key in ('fullHours','trackedHours','trackedIdentities','trackedIPs'):
+                config.pop(key,None)
+            config.update(window)
             write_private_json(CONFIG_PATH, config)
             with LOCK:
-                ACTIVE_SETTINGS['syncDays'] = days
-            return {'syncDays': days}
-        if days != ACTIVE_SETTINGS.get('syncDays', HISTORY_DAYS):
+                for key in ('fullHours','trackedHours','trackedIdentities','trackedIPs'):
+                    ACTIVE_SETTINGS.pop(key,None)
+                ACTIVE_SETTINGS.update(window)
+            return window
+        if window != retention_settings(ACTIVE_SETTINGS):
             raise ValueError('saveWindowFirst')
+        if 'fullHours' in window:
+            with connect() as db:
+                prune_phase('counting')
+                try:
+                    removed = trim_retention(db,Retention(window,utc_now()),progress=True)
+                finally:
+                    prune_phase('idle')
+                # VACUUM requires temporary space on the database volume.
+                stats = disk_capacity(DB)
+                used = (db.execute('PRAGMA page_count').fetchone()[0]-db.execute('PRAGMA freelist_count').fetchone()[0])*db.execute('PRAGMA page_size').fetchone()[0]
+                unused = db.execute('PRAGMA freelist_count').fetchone()[0]
+                compact = bool(unused and stats and stats['free'] > used*2)
+                if compact:
+                    prune_phase('compacting')
+                    try:
+                        db.execute('VACUUM')
+                    finally:
+                        prune_phase('idle')
+                return {'removed':removed,'storage':disk_capacity(DB),'compactionSkipped':bool(unused and not compact)}
         cutoff = (utc_now() - dt.timedelta(days=days)).timestamp()
         return prune_cache(cutoff)
 
@@ -699,16 +825,28 @@ def ingest_unlocked():
                 STATE['phase']='listing'
         client = S3(CREDENTIALS)
         now = utc_now()
-        days_back = (ACTIVE_SETTINGS or {}).get('syncDays', HISTORY_DAYS)
-        cutoff_ts = (now - dt.timedelta(days=days_back)).timestamp()
+        policy = Retention(ACTIVE_SETTINGS or {},now)
+        cutoff_ts = policy.cutoff
         today = now.date()
+        days_back = (today-dt.datetime.fromtimestamp(cutoff_ts,UTC).date()).days
         directories = [(source,PREFIX+folder+'/'+(today-dt.timedelta(days=days)).isoformat()+'/')
                        for days in range(days_back,-1,-1)
                        for source,folder in [('firewall','firewalllogs'),('proxy','proxylogs')]]
         with LOCK:
             STATE['directoriesTotal'] = len(directories)
         with connect() as db:
-            known = {row['key']:row['etag'] for row in db.execute('SELECT key,etag FROM files LEFT JOIN omitted_history ON file=key WHERE newest IS NULL OR newest < ?', (cutoff_ts,))}
+            if 'fullHours' in (ACTIVE_SETTINGS or {}):
+                with db:
+                    db.execute("DELETE FROM metadata WHERE key='retentionSync'")
+                with LOCK:
+                    STATE['phase']='cleanup'
+                trim_retention(db,policy)
+                with LOCK:
+                    STATE['phase']='listing'
+            else:
+                with db:
+                    db.execute("DELETE FROM metadata WHERE key='retentionTrim'")
+            known = {row['key']:row['etag'] for row in db.execute('SELECT key,etag FROM files LEFT JOIN omitted_history h ON h.file=key LEFT JOIN omission_policy p ON p.file=key WHERE newest IS NULL OR newest < ? OR policy=?', (cutoff_ts,policy.signature))}
         # A private temporary directory holds at most four compressed files. Only
         # one file is parsed in memory, and only this thread writes SQLite.
         with tempfile.TemporaryDirectory(prefix='csa-import-',dir=DB.parent) as temporary, ThreadPoolExecutor(max_workers=IMPORT_WORKERS) as executor:
@@ -736,16 +874,20 @@ def ingest_unlocked():
                 for (source,key,etag),path in parallel_results(executor,pending,download):
                     try:
                         details = []
-                        rows = parse_log(path,source,key,details)
-                        excluded = [r[3] for r in rows if r[3] < cutoff_ts]
-                        if excluded:
-                            rows = [r for r in rows if r[3] >= cutoff_ts]
-                            kept = {r[1] for r in rows}
-                            details = [r for r in details if r[1] in kept]
+                        newest_omitted = None
+                        def retain(ts,ip,labels):
+                            nonlocal newest_omitted
+                            if policy.keep(ts,ip,labels):
+                                return True
+                            newest_omitted = ts if newest_omitted is None else max(ts,newest_omitted)
+                            return False
+                        rows = parse_log(path,source,key,details,retain)
                         with db:
                             db.execute('DELETE FROM omitted_history WHERE file=?', (key,))
-                            if excluded:
-                                db.execute('INSERT INTO omitted_history VALUES (?,?)', (key,max(excluded)))
+                            db.execute('DELETE FROM omission_policy WHERE file=?',(key,))
+                            if newest_omitted is not None:
+                                db.execute('INSERT INTO omitted_history VALUES (?,?)', (key,newest_omitted))
+                                db.execute('INSERT INTO omission_policy VALUES (?,?)',(key,policy.signature))
                             db.execute('DELETE FROM events WHERE file=?',(key,))
                             db.execute('DELETE FROM event_details WHERE file=?',(key,))
                             db.executemany('INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?)',rows)
@@ -771,6 +913,9 @@ def ingest_unlocked():
                     db.execute("DELETE FROM files WHERE key NOT IN (SELECT DISTINCT file FROM events) AND (julianday(imported) IS NULL OR julianday(imported)<julianday(?))",(cutoff.isoformat(),))
                     db.execute('DELETE FROM detailed_files WHERE key NOT IN (SELECT key FROM files)')
                     db.execute('DELETE FROM omitted_history WHERE file NOT IN (SELECT key FROM files)')
+                    db.execute('DELETE FROM omission_policy WHERE file NOT IN (SELECT file FROM omitted_history)')
+                    db.execute("INSERT OR REPLACE INTO metadata VALUES ('retentionSync',?)",(policy.signature,))
+                    db.execute("INSERT OR REPLACE INTO metadata VALUES ('retentionAsOf',?)",(now.isoformat(),))
                     db.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)',('lastSync',synced))
                     db.execute("INSERT INTO metadata VALUES ('cacheRevision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1")
                 with LOCK:
@@ -1220,7 +1365,23 @@ def report_part(key, calculate):
     return result
 
 
-def report(params, database=None):
+REPORT_PROGRESS = {}
+
+def tracked_report(params, database):
+    token = params.get('progressId','')
+    if not re.fullmatch(r'[0-9a-f-]{36}',token):
+        return report(params,database)
+    def update(done,total,remaining):
+        with LOCK:
+            REPORT_PROGRESS[token] = dict(done=done,total=total,remaining=remaining)
+    try:
+        return report(params,database,update)
+    finally:
+        with LOCK:
+            REPORT_PROGRESS.pop(token,None)
+
+
+def report(params, database=None, progress=None):
     limit=params.get('topLimit','20')
     if limit not in ('20','50','100','250','500'):
         raise ValueError('invalidTopLimit')
@@ -1240,10 +1401,23 @@ def report(params, database=None):
         db.execute('BEGIN')
         bounds = history_bounds(db, source)
         last = db.execute("SELECT value FROM metadata WHERE key='lastSync'").fetchone()
+        window = retention_settings(ACTIVE_SETTINGS or {})
+        sync = db.execute("SELECT value FROM metadata WHERE key='retentionSync'").fetchone()
+        as_of = db.execute("SELECT value FROM metadata WHERE key='retentionAsOf'").fetchone()
+        retention_pending = 'fullHours' in window and (not sync or sync[0]!=Retention(window,utc_now()).signature)
         revision = db.execute("SELECT value FROM metadata WHERE key='cacheRevision'").fetchone()
         cache_key=(str(Path(database or DB).resolve()),source,revision[0]) if revision else None
         bounds['records']=report_part(cache_key and cache_key+('count',),lambda:
             db.execute('SELECT COUNT(*) FROM events WHERE source=?',(source,)).fetchone()[0])
+        if window.get('trackedHours',0)>window.get('fullHours',0) and not retention_pending and as_of:
+            trim = db.execute("SELECT value FROM metadata WHERE key='retentionTrim'").fetchone()
+            boundary = json.loads(trim[0])['full'] if trim else dt.datetime.fromisoformat(as_of[0]).timestamp()-3600*window['fullHours']
+            def count_extended():
+                return dict(db.execute("""SELECT COUNT(*) AS records,
+                    (SELECT MAX(ts) FROM events WHERE source=? AND ts<?) AS lastExtended,
+                    (SELECT MIN(ts) FROM events WHERE source=? AND ts>=?) AS firstFull
+                    FROM events WHERE source=? AND ts<?""",(source,boundary)*3).fetchone())
+            bounds['extended'] = report_part(cache_key and cache_key+('extended',boundary),count_extended)
         effective = scope_expression(db,source)
         extra,args=connection_filters(params)
         if extra:
@@ -1257,7 +1431,11 @@ def report(params, database=None):
                         SUM(e.sent) AS sent,SUM(e.received) AS received
                  FROM events e"""+details+""" WHERE e.source=? AND e.ts>=? AND e.ts<? """+''.join(' AND '+term for term in extra)+"""
                  GROUP BY e.ip,e.identities,e.scope,effective_scope ORDER BY MIN(e.ts),MIN(e.rowid)"""
-        for hour,bucket in buckets.items():
+        started = time.monotonic()
+        duration = (end-start).total_seconds()
+        if progress:
+            progress(0,len(buckets),None)
+        for completed,(hour,bucket) in enumerate(buckets.items(),1):
             left=max(hour,start.timestamp())
             right=min(hour+3600,end.timestamp())
             rows=report_part(cache_key and cache_key+(left,right,tuple(extra),tuple(args)),lambda:
@@ -1296,7 +1474,11 @@ def report(params, database=None):
                 item['received'] += received
                 item['missing'] += row['missing']
                 item['records'] += row['records']
-    return {'classification':breakdown if source=='firewall' else None,'totals': totals, 'series': list(buckets.values()), 'sourceCount':len(top), 'top': sorted(top.values(), key=lambda x: x['sent']+x['received'], reverse=True)[:top_limit], 'identities': sorted(options), 'coverage': bounds, 'lastSync': last[0] if last else None, 'subnet': subnet or None, 'revision': revision[0] if revision else '0'}
+            if progress:
+                covered = right-start.timestamp()
+                remaining = (time.monotonic()-started)*(duration-covered)/covered
+                progress(completed,len(buckets),max(0,round(remaining)))
+    return {'retentionAsOf':as_of[0] if as_of else None,'retention':window,'retentionPending':bool(retention_pending),'classification':breakdown if source=='firewall' else None,'totals': totals, 'series': list(buckets.values()), 'sourceCount':len(top), 'top': sorted(top.values(), key=lambda x: x['sent']+x['received'], reverse=True)[:top_limit], 'identities': sorted(options), 'coverage': bounds, 'lastSync': last[0] if last else None, 'subnet': subnet or None, 'revision': revision[0] if revision else '0'}
 
 
 def transfer_revision(row):
@@ -1458,7 +1640,8 @@ def hydrate_transfer(params, database):
             # Never attach fields from a changed file to an older aggregate record.
             omitted = db.execute('SELECT newest FROM omitted_history WHERE file=?', (row['file'],)).fetchone()
             if omitted:
-                rows = [r for r in rows if r[3] > omitted[0]]
+                retained = {r['rownum'] for r in existing}
+                rows = [r for r in rows if r[1] in retained]
                 kept = {r[1] for r in rows}
                 details = [r for r in details if r[1] in kept]
             if [tuple(r) for r in existing] != rows:
@@ -1501,6 +1684,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, {'error': 'Nepovolený host'})
         url = urllib.parse.urlsplit(self.path)
         try:
+            if url.path == '/api/report-progress':
+                token = urllib.parse.parse_qs(url.query).get('id',[''])[0]
+                with LOCK:
+                    state = REPORT_PROGRESS.get(token,{})
+                return self.send(200,state)
             if url.path == '/api/cache/prune-status':
                 return self.send(200, prune_status())
             if url.path == '/api/status':
@@ -1526,7 +1714,7 @@ class Handler(BaseHTTPRequestHandler):
                     with connect(database) as db:
                         bounds = history_bounds(db, params.get('source', 'firewall'))
                     return self.send(200, bounds)
-                data = (transfers if url.path == '/api/transfers' else report)(params, database)
+                data = (transfers if url.path == '/api/transfers' else tracked_report)(params, database)
                 if url.path == '/api/transfers' and 'event' in params and params.get('hydrate') == '1' and not data['available']:
                     data = hydrate_transfer(params, database)
                 return self.send(200, data)
