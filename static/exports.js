@@ -69,7 +69,7 @@ function reportDocument(snapshot, translate, generated=new Date()) {
   const series=snapshot.series.map(x=>[stamp(x.ts*1000),x.received,x.sent,x.received+x.sent]);
   const ips=snapshot.top.map(x=>[x.label==='Neznámá IP'?translate('unknownIP'):x.label,x.received,x.sent,x.received+x.sent,x.records]);
   const summary={total,received:totals.received,sent:totals.sent,records:totals.records,rate:total*8/seconds};
-  return {summary,summaryIndex,afterSummary,classificationIndex,classification:snapshot.classification,metadata:rows, hourly,top,series,seriesTimes:snapshot.series.map(x=>x.ts*1000),ips, rows:[...rows,[],[translate('chartTitle')],hourly,...series,[],[translate('topTitle')],top,...ips]};
+  return {period:{from:q.get('from'),to:q.get('to'),zone},summary,summaryIndex,afterSummary,classificationIndex,classification:snapshot.classification,metadata:rows, hourly,top,series,seriesTimes:snapshot.series.map(x=>x.ts*1000),ips, rows:[...rows,[],[translate('chartTitle')],hourly,...series,[],[translate('topTitle')],top,...ips]};
 }
 
 function reportCSV(rows) {
@@ -170,17 +170,29 @@ function reportXLS(rows) {
 // JPEG page images keep Czech glyphs identical to the UI on every PDF viewer.
 function reportPDF(documents, translate, formatTime, formatBytes) {
   const W=1240,H=1754,M=80,pages=[null],links=[],sections=[];
+  const sourceName=doc=>doc.title||doc.metadata.find(row=>row[0]===translate('csvSource'))?.[1];
+  const reportTitle=documents.length>1?translate('reportBoth'):
+    [translate('reportTitle'),sourceName(documents[0])].filter(Boolean).join(' · ');
+  const {from,to,zone}=documents[0].period;
+  const periodFormat=new Intl.DateTimeFormat(language==='cs'?'cs-CZ':'en-GB',{
+    timeZone:zone,year:'numeric',month:language==='cs'?'numeric':'short',day:'numeric',
+    hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+  });
+  const footerTitle=reportTitle+' · '+periodFormat.formatRange(new Date(from),new Date(to));
   let canvas,ctx,y,sourceTitle;
   const page=()=>{
     canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
     ctx=canvas.getContext('2d');ctx.fillStyle='#101c2c';ctx.fillRect(0,0,W,H);
     ctx.fillStyle='#70dfc9';ctx.font='bold 20px sans-serif';ctx.fillText('CISCO SECURE ACCESS / CSA TRAFFIC',M,55);y=118;
   };
-  const finish=()=>{
+  const drawFooter=pageIndex=>{
     ctx.fillStyle='#9bb0c6';ctx.font='18px sans-serif';
-    ctx.fillText(translate('pdfContents'),M,H-40);
-    links.push({page:pages.length,x:M-6,y:H-65,w:ctx.measureText(translate('pdfContents')).width+12,h:38,target:0,top:0});
-    ctx.textAlign='right';ctx.fillText(String(pages.length+1),W-M,H-40);ctx.textAlign='left';
+    ctx.fillText(footerTitle,M,H-40);
+    if(pageIndex>0)links.push({page:pageIndex,x:M-6,y:H-65,w:ctx.measureText(footerTitle).width+12,h:38,target:0,top:0});
+    ctx.textAlign='right';ctx.fillText(String(pageIndex+1),W-M,H-40);ctx.textAlign='left';
+  };
+  const finish=()=>{
+    drawFooter(pages.length);
     pages.push(canvas.toDataURL('image/jpeg',0.94));
   };
   const space=height=>{if(y+height>H-85){finish();page()}};
@@ -210,7 +222,16 @@ function reportPDF(documents, translate, formatTime, formatBytes) {
       }result.push(line);
     }return result;
   };
-  const paragraph=(text,bold=false)=>{ctx.font=(bold?'bold ':'')+'22px sans-serif';const wrapped=lines(text,W-2*M);for(const line of wrapped){space(32);ctx.font=(bold?'bold ':'')+'22px sans-serif';ctx.fillStyle=bold?'#eef4fc':'#c3d1e0';ctx.fillText(line,M,y);y+=32}y+=8};
+  const paragraph=(text,italic=false)=>{
+    const font=italic?'italic 22px sans-serif':'22px sans-serif';
+    ctx.font=font;
+    for(const line of lines(text,W-2*M)){
+      space(32);
+      ctx.font=font;ctx.fillStyle='#c3d1e0';
+      ctx.fillText(line,M,y);y+=32;
+    }
+    y+=8;
+  };
   const table=(heading,rows,widths)=>{
     const header=()=>{space(72);ctx.fillStyle='#23384a';ctx.fillRect(M,y-24,W-2*M,42);ctx.font='bold 17px sans-serif';ctx.fillStyle='#a7eddf';let x=M+10;heading.forEach((h,i)=>{ctx.fillText(h,x,y,widths[i]-20);x+=widths[i]});y+=18};header();
     const lineHeight=27, padding=8;
@@ -255,9 +276,10 @@ function reportPDF(documents, translate, formatTime, formatBytes) {
     y+=rows*height+(rows-1)*gap+32;
   };
   for(const documentData of documents){
-    sourceTitle=documentData.title||documentData.metadata.find(row=>row[0]===translate('csvSource'))?.[1]||translate('reportTitle');
+    sourceTitle=sourceName(documentData)||translate('reportTitle');
     page();sectionHeading(sourceTitle,'#70dfc9',48,true);
     const numberFormat=new Intl.NumberFormat(language==='en'?'en-GB':'cs-CZ',{maximumFractionDigits:2});
+    let inMeasurementNotes=false;
     for(let i=1;i<documentData.metadata.length;i++){
       const row=documentData.metadata[i];
       if(i===documentData.summaryIndex){
@@ -275,6 +297,7 @@ function reportPDF(documents, translate, formatTime, formatBytes) {
         continue;
       }
       if(i===documentData.classificationIndex){
+        inMeasurementNotes=false;
         const groups=documentData.classification;
         const cards=[
           ['internet',[groups.internet,groups.mappedInternet],'#71d9ff'],
@@ -297,17 +320,53 @@ function reportPDF(documents, translate, formatTime, formatBytes) {
       }
       if(!row.length){y+=12;continue}
       if(row.length===1 && row[0]===translate('reportNotes')){
+        inMeasurementNotes=true;
         sectionHeading(row[0],'#f4cb83',80);
         continue;
       }
-      paragraph(row.map(v=>typeof v==='number'?numberFormat.format(v):v).join(': '));
+      paragraph(row.map(v=>typeof v==='number'?numberFormat.format(v):v).join(': '),inMeasurementNotes);
     }
-    sectionHeading(translate('chartTitle'),'#75dbdf',390);
-    const series=documentData.series, max=Math.max(4,...series.map(r=>r[3]));
-    const left=M+110,top=y+20,bottom=top+245,right=W-M,dx=(right-left)/Math.max(1,series.length);
-    ctx.font='17px sans-serif';
-    for(let i=0;i<=4;i++){const yy=bottom-i*245/4;ctx.strokeStyle='#364759';ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(right,yy);ctx.stroke();ctx.fillStyle='#b6c8da';ctx.fillText(formatBytes(max*i/4),M,yy+5)}
-    series.forEach((r,i)=>{const x=left+i*dx,rx=r[1]/max*245,tx=r[2]/max*245;ctx.fillStyle='#49ddc2';ctx.fillRect(x,bottom-rx,Math.max(.5,dx*.8),rx);ctx.fillStyle='#b59aff';ctx.fillRect(x,bottom-rx-tx,Math.max(.5,dx*.8),tx)});
+    const panelGap=36;
+    const directionHeight=250,totalHeight=directionHeight*1.5;
+    const received=[1,'received','#49ddc2'],sent=[2,'sent','#b59aff'];
+    const charts=[[received],[sent],[received,sent]];
+    sectionHeading(translate('chartTitle'),'#75dbdf',98+2*directionHeight+totalHeight+charts.length*44+(charts.length-1)*panelGap);
+    const series=documentData.series;
+    const left=M+110,right=W-M,dx=(right-left)/Math.max(1,series.length);
+    ctx.font='17px sans-serif';ctx.fillStyle='#b6c8da';
+    ctx.fillText(translate('chartSeparateScales'),M,y+16);
+    let bottom=y+24;
+    for(const [panelIndex,layers] of charts.entries()){
+      const combined=layers.length>1;
+      const plotHeight=combined?totalHeight:directionHeight;
+      const [column,key,color]=combined?[3,'combinedChart','#e2ecf6']:layers[0];
+      if(panelIndex>0){
+        ctx.fillStyle='#283c50';
+        ctx.fillRect(M,bottom+panelGap/2+4,right-M,1);
+        bottom+=panelGap;
+      }
+      ctx.font='bold 19px sans-serif';ctx.fillStyle=color;
+      ctx.fillText(translate(key),left,bottom+24);
+      bottom+=44+plotHeight;
+      const peak=series.reduce((largest,row)=>Math.max(largest,row[column]),0);
+      const maximum=Math.max(2,peak);
+      const intervals=Math.min(4,maximum);
+      ctx.font='17px sans-serif';
+      for(let tick=0;tick<=intervals;tick++){
+        const yy=bottom-tick*plotHeight/intervals;
+        ctx.strokeStyle='#364759';ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(right,yy);ctx.stroke();
+        ctx.fillStyle='#b6c8da';ctx.fillText(formatBytes(maximum*tick/intervals),M,yy+5);
+      }
+      series.forEach((row,index)=>{
+        let top=bottom;
+        for(const [valueColumn,,layerColor] of layers){
+          const height=row[valueColumn]/maximum*plotHeight;
+          top-=height;
+          ctx.fillStyle=layerColor;
+          if(height>0)ctx.fillRect(left+index*dx,top,dx*.85,height);
+        }
+      });
+    }
     const ticks=Math.min(5,series.length);
     let previousEnd=left-20;
     for(let tick=0;tick<ticks;tick++){
@@ -318,14 +377,7 @@ function reportPDF(documents, translate, formatTime, formatBytes) {
       if(x<previousEnd+16)continue;
       ctx.fillStyle='#b6c8da';ctx.fillText(label,x,bottom+30);previousEnd=x+width;
     }
-    let legendX=left;
-    for(const [key,color] of [['received','#49ddc2'],['sent','#b59aff']]){
-      ctx.fillStyle=color;ctx.fillRect(legendX,bottom+55,18,14);
-      ctx.fillStyle='#e2ecf6';ctx.font='19px sans-serif';
-      ctx.fillText(translate(key),legendX+28,bottom+69);
-      legendX+=ctx.measureText(translate(key)).width+65;
-    }
-    y=bottom+116;
+    y=bottom+74;
     sectionHeading(translate('topTitle'),'#90caff',120);table(documentData.top,documentData.ips.map(r=>r.map(String)),[360,180,180,180,180]);
     sectionHeading(translate('hourlyVolume'),'#aebfff',120);table(documentData.hourly,series.map(r=>r.map(String)),[420,220,220,220]);
     finish();
@@ -345,6 +397,7 @@ function reportPDF(documents, translate, formatTime, formatBytes) {
     y+=57;
     if(entry.label===translate('hourlyVolume'))y+=32;
   }
+  drawFooter(0);
   pages[0]=canvas.toDataURL('image/jpeg',0.94);
   return reportPDFPages(pages,W,H,links);
 }
