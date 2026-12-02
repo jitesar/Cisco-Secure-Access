@@ -11,31 +11,34 @@ function setActivity(key,progressId=null){
   activeProgress=progressId;
   const bar=box.querySelector('progress');
   bar.removeAttribute('value');
-  let estimate='',polling=false;
+  let deadline=null,counts='',polling=false;
   async function poll(){
     if(polling||!progressId)return;
     polling=true;
     try{
       const data=await api('/api/report-progress?id='+progressId);
-      if(activeProgress!==progressId||!data.total)return;
+      if(activeProgress!==progressId)return;
+      deadline=null;
+      if(!data.total)return;
       bar.max=data.total;bar.value=data.done;
-      if(data.remaining!=null){
-        const seconds=Math.max(1,data.remaining);
-        const time=seconds<60?seconds+' s':Math.ceil(seconds/60)+' min';
-        estimate=t('reportTimeLeft',{time});
+      counts=t('reportBuckets',{done:data.done,total:data.total});
+      if(data.remaining>0 && data.done<data.total){
+        deadline=performance.now()+1000*(data.remaining-data.age);
       }
-    }catch{/* Timing is optional; the report request handles its own errors. */}
+    }catch{deadline=null}
     finally{polling=false}
   }
   if(!key){box.hidden=true;return}
-  if(box.hidden||key==='loadSettingsStage')activityStarted=performance.now();
+  if(progressId||box.hidden||key==='loadSettingsStage')activityStarted=performance.now();
   box.hidden=false;
   $('#load-stage').dataset.i18n=key;
   $('#load-stage').textContent=t(key);
   function tick(){
     const seconds=Math.floor((performance.now()-activityStarted)/1000);
     const elapsed=fmt.format(seconds)+' s';
-    $('#load-elapsed').textContent=progressId?[elapsed,estimate||t('estimatingReport')].join(' · '):seconds>=1?elapsed:'';
+    const left=deadline===null?0:Math.ceil((deadline-performance.now())/1000);
+    const estimate=left>0?t('reportTimeLeft',{time:left<60?left+' s':Math.ceil(left/60)+' min'}):t('estimatingReport');
+    $('#load-elapsed').textContent=progressId?[elapsed,counts,estimate].filter(Boolean).join(' · '):seconds>=1?elapsed:'';
     if(seconds%2===0&&seconds>0)void poll();
   }
   tick();
@@ -262,10 +265,15 @@ function draw(){const canvas=$('#chart'),rect=canvas.getBoundingClientRect(),sca
 $('#chart').addEventListener('mousemove',e=>{const canvas=$('#chart'),g=canvas._geometry,tip=$('#tooltip');if(!g?.rows.length)return;const r=canvas.getBoundingClientRect(),x=e.clientX-r.left,i=Math.floor((x-g.p.left)/g.dx);if(i<0||i>=g.rows.length){tip.hidden=true;return}const row=g.rows[i];tip.textContent=timefmt.format(new Date(row.ts*1000))+'\n'+t('received')+': '+bytes(row.received)+'\n'+t('sent')+': '+bytes(row.sent);tip.hidden=false;tip.style.left=Math.max(0,Math.min(x+10,g.w-195))+'px';tip.style.top='10px'});$('#chart').addEventListener('mouseleave',()=>$('#tooltip').hidden=true);window.addEventListener('resize',draw);
 $('#filters').addEventListener('submit',e=>{e.preventDefault();load()});$('#mode').addEventListener('change',()=>{$('#subnetfield').hidden=$('#mode').value!=='subnet';$('#identityfield').hidden=$('#mode').value!=='identity'});document.querySelectorAll('[data-hours]').forEach(b=>b.addEventListener('click',()=>{preset(+b.dataset.hours);load()}));document.querySelectorAll('[data-source]').forEach(b=>b.addEventListener('click',()=>{source=b.dataset.source;activeConnectionFilters={};document.querySelectorAll('[data-source]').forEach(t=>t.classList.toggle('active',t===b));$('#sourcedesc').textContent=t(source==='proxy'?'sourceProxy':'sourceFirewall');$('#scope').value='all';$('#scope').disabled=source==='proxy';if($('#mode').value==='identity'){$('#mode').value='all';$('#identityfield').hidden=true;}$('#identity').value='';load()}));
 $('#sync').addEventListener('click',async()=>{try{error('');await api('/api/sync',{method:'POST'});wasRunning=true;await status()}catch(e){error(e.message)}});
+$('#sync-stop').addEventListener('click',async()=>{
+  $('#sync-stop').disabled=true;
+  try{await api('/api/sync/stop',{method:'POST'});await status()}
+  catch(e){$('#sync-stop').disabled=false;error(e.message)}
+});
 let syncSample=null;
 function renderSyncEstimate(s){
   const node=$('#sync-eta');
-  const importing=s.running&&s.phase==='downloading'&&s.processed<s.total;
+  const importing=s.running&&!s.stopping&&!s.retryingTimeouts&&s.phase==='downloading'&&s.processed<s.total;
   node.hidden=!importing;
   if(!importing){syncSample=null;return}
   const now=performance.now();
@@ -286,18 +294,22 @@ function renderStatus(s){
   renderSyncEstimate(s);
   if(s.unavailable){$('#syncstatus').textContent=t('serverUnavailable');return}
   $('#sync').disabled=s.running||!connection.configured;$('#sync').textContent=t(s.running?'loadingLogs':'loadLogs');
+  $('#sync-stop').hidden=!s.running;$('#sync-stop').disabled=!!s.stopping;
   let text=!connection.configured?t('setupRequired'):s.error?t('importIncomplete'):s.lastSync?t('lastSync',{time:timefmt.format(new Date(s.lastSync))}):t('ready');
   if(s.running){
-    if(s.phase==='policy')text=t('loadingPolicy');
+    if(s.stopping)text=t('syncStopping');
+    else if(s.phase==='policy')text=t('loadingPolicy');
     else if(s.phase==='listing')text=t('syncListing',{done:fmt.format(s.directoriesDone||0),total:fmt.format(s.directoriesTotal||62),n:fmt.format(s.listed||0)});
     else if(s.phase==='cleanup')text=t('syncCleaning');
     else if(s.phase==='downloading')text=t('syncDownloading',{done:fmt.format(s.processed||0),total:fmt.format(s.total||0),skipped:fmt.format(s.skipped||0)});
     else text=s.total?t('syncProgress',{done:fmt.format(s.processed),total:fmt.format(s.total)}):t('findingLogs');
-  }else if(s.phase==='complete')text+=' · '+t('syncResult',{downloaded:fmt.format(s.downloaded||0),skipped:fmt.format(s.skipped||0),seconds:fmt.format(s.durationSeconds||0)});
+  }else if(s.phase==='stopped')text=t('syncStopped',{n:fmt.format(s.processed||0)});
+  else if(s.phase==='complete')text+=' · '+t('syncResult',{downloaded:fmt.format(s.downloaded||0),skipped:fmt.format(s.skipped||0),seconds:fmt.format(s.durationSeconds||0)});
+  if(s.running&&s.retryingTimeouts&&!s.stopping)text+=' · '+t('syncTimeoutRetry');
   if(s.policyError)text+=' · '+t('policySyncError')+' '+translateError(s.policyError);
   $('#syncstatus').textContent=text;
 }
-async function status(){try{const s=await api('/api/status');lastStatus=s;renderStatus(s);if(wasRunning&&!s.running){wasRunning=false;await load()}if(s.error)error({key:'importError',vars:{error:s.error}});if(s.running)wasRunning=true}catch(e){lastStatus={unavailable:true};renderStatus(lastStatus)}}
+async function status(){try{const s=await api('/api/status');lastStatus=s;renderStatus(s);if(s.error)error({key:'importError',vars:{error:s.error}});else if(activeError?.key==='importError')error('');if(wasRunning&&!s.running){wasRunning=false;await load()}if(s.running)wasRunning=true}catch(e){lastStatus={unavailable:true};renderStatus(lastStatus)}}
 document.querySelectorAll('[data-report-format]').forEach(button=>button.addEventListener('click',()=>downloadReport(button.dataset.reportFormat)));
 for(const field of [$('#from'),$('#to')])field.addEventListener('input',()=>document.querySelectorAll('[data-hours]').forEach(b=>b.classList.remove('selected')));
 function applyLanguage(next,persist=true){

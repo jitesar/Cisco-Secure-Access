@@ -84,3 +84,5 @@ fieldset{border:0;padding:0;margin:0;min-width:0}#filtercontrols{width:100%}fiel
 #top-limit { width:6rem }
 
 #sync-eta {color:var(--ink);font-size:13px;font-variant-numeric:tabular-nums}
+
+.sync-actions{display:flex;flex-wrap:wrap;gap:8px}

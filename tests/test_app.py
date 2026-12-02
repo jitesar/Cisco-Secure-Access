@@ -39,10 +39,18 @@ class TrafficTests(unittest.TestCase):
 
     def test_report_eta_weights_partial_hours(self):
         updates=[]
-        query={'from':'2026-10-22T12:30:00Z','to':'2026-10-22T14:00:00Z'}
-        with patch.object(app.time,'monotonic',side_effect=[0,5,15]):
+        query={'from':'2026-10-22T12:30:00Z','to':'2026-10-22T15:15:00Z'}
+        with patch.object(app.time,'monotonic',side_effect=[0,5,5,15,15,25,25,28]):
             app.report(query,app.DB,lambda *values:updates.append(values))
-        self.assertEqual(updates,[(0,2,None),(1,2,10),(2,2,0)])
+        self.assertEqual(updates,[(0,4,None),(1,4,None),(2,4,12.5),(3,4,2.5),(4,4,0)])
+
+    def test_empty_history_does_not_predict_uncached_data(self):
+        updates=[]
+        query={'from':'2026-10-22T12:00:00Z','to':'2026-10-22T17:00:00Z'}
+        bounds={'from':app.timestamp('2026-10-22 14:00:00'),'to':app.timestamp('2026-10-22 16:59:59')}
+        with patch.object(app,'history_bounds',return_value=bounds), patch.object(app.time,'monotonic',side_effect=[0,1,1,2,2,32,32,62,62,92]):
+            app.report(query,app.DB,lambda *values:updates.append(values))
+        self.assertEqual([eta for _,_,eta in updates],[None,None,None,None,30,0])
 
     def test_rule_mappings_before_scope_filter_and_across_drilldown(self):
         t=app.timestamp('2026-10-22 00:00:00')
@@ -625,6 +633,42 @@ class TrafficTests(unittest.TestCase):
         finally:
             app.STATE.clear();app.STATE.update(original)
 
+    def test_stop_then_resume_keeps_only_committed_files(self):
+        day = app.utc_now().date().isoformat()
+        prefix = app.PREFIX + 'firewalllogs/' + day + '/'
+        keys = [prefix + name + '.csv.gz' for name in ('a', 'b')]
+        blob = self.blob([['Timestamp','Source IP','Bytes Sent','Bytes Received'],
+                          [day+' 12:00:00','10.1.2.3','10','20']])
+        attempts = []
+        paths = []
+        class FakeS3:
+            def __init__(self, _): pass
+            def list(self, path): return [(k,'current') for k in keys] if path == prefix else []
+            def download(self, key, path):
+                attempts.append(key)
+                paths.append(Path(path))
+                Path(path).write_bytes(blob)
+                if len(attempts) == 2:
+                    app.stop_sync()
+
+        original = dict(app.STATE)
+        try:
+            with patch.object(app,'S3',FakeS3), patch.object(app,'IMPORT_WORKERS',1):
+                app.STATE['lastSync'] = 'previous'
+                app.ingest()
+                self.assertEqual((app.STATE['phase'],app.STATE['processed'],app.STATE['lastSync']),
+                                 ('stopped',1,'previous'))
+                self.assertTrue(all(not path.exists() for path in paths))
+                app.ingest()
+                self.assertEqual((app.STATE['phase'],app.STATE['processed'],app.STATE['skipped']),
+                                 ('complete',1,1))
+                self.assertEqual(attempts[1], attempts[2])
+                with app.connect() as db:
+                    self.assertEqual(db.execute('SELECT COUNT(*) FROM events').fetchone()[0],2)
+        finally:
+            app.STATE.clear()
+            app.STATE.update(original)
+
     def test_failed_parallel_import_keeps_working_rows_and_cleans_temporary_files(self):
         today=app.utc_now().date().isoformat()
         prefix=app.PREFIX+'firewalllogs/'+today+'/'
@@ -699,6 +743,54 @@ class TrafficTests(unittest.TestCase):
         output.write_bytes(b'<Error><Code>AccessDenied</Code></Error>')
         with patch.object(app.subprocess,'run',return_value=type('Result',(),{'returncode':0,'stdout':b'\n403'})()):
             self.assertRaisesRegex(RuntimeError,'S3 HTTP 403: AccessDenied',client.download,'test.csv.gz',output)
+
+    def test_sync_resumes_after_repeated_timeouts_or_can_be_stopped(self):
+        client = app.S3(values={'accessKeyId':'test','secretAccessKey':'test'},
+                        settings={'region':'eu-central-1','bucket':'example'})
+        client.cancellable = True
+        delays = []
+        output = Path(self.temp.name)/'object.gz'
+        def wait_for_retry(delay):
+            delays.append(delay)
+            self.assertEqual(app.STATE['retryingTimeouts'], 1)
+        def transfer(*args, **kwargs):
+            if child.returncode == 28:
+                output.write_bytes(b'partial')
+                return b'\n000', b''
+            output.write_bytes(b'whole')
+            return b'\n200', b''
+        with patch.object(app.subprocess,'Popen') as popen:
+            child = popen.return_value.__enter__.return_value
+            codes = iter([28]*8 + [0])
+            def communicate(*args, **kwargs):
+                child.returncode = next(codes)
+                return transfer()
+            child.communicate.side_effect = communicate
+            with patch.object(app.SYNC_STOP,'wait',side_effect=wait_for_retry):
+                client.download('object.gz',output)
+            self.assertEqual(output.read_bytes(),b'whole')
+            self.assertEqual(delays,[1,2,4,8,16,32,60,60])
+            codes = iter([28])
+            try:
+                with patch.object(app.SYNC_STOP,'wait',side_effect=lambda _:app.SYNC_STOP.set()):
+                    with self.assertRaises(app.SyncStopped):
+                        client.download('object.gz',output)
+            finally:
+                app.SYNC_STOP.clear()
+            self.assertEqual(app.STATE['retryingTimeouts'],0)
+
+    def test_s3_listing_retries_timeout_without_using_partial_response(self):
+        client = app.S3(values={'accessKeyId':'test','secretAccessKey':'test'},
+                        settings={'region':'eu-central-1','bucket':'example'})
+        timeout = app.subprocess.CompletedProcess([], 28, b'partial')
+        success = app.subprocess.CompletedProcess([], 0, b'complete\n200')
+        with patch.object(app.subprocess, 'run', side_effect=[timeout, success]), patch.object(app.time, 'sleep') as delay:
+            self.assertEqual(client.get('?list-type=2'), b'complete')
+            delay.assert_called_once_with(1)
+        with patch.object(app.subprocess, 'run', return_value=timeout) as request, patch.object(app.time, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'curl 28'):
+                client.get('?list-type=2')
+            self.assertEqual(request.call_count, 4)
 
     def test_20_day_history_survives_import_and_expired_cache_is_removed(self):
         day=(app.utc_now()-dt.timedelta(days=20)).date().isoformat()

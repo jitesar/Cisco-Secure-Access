@@ -3,7 +3,7 @@
 import argparse
 import base64
 import http.client
-from collections import OrderedDict
+from collections import OrderedDict, Counter, deque
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 import csv
@@ -38,10 +38,29 @@ REGION = None
 NS = {'s': 'http://s3.amazonaws.com/doc/2006-03-01/'}
 def sync_progress(phase=None):
     return {'processed':0,'total':0,'skipped':0,'downloaded':0,'listed':0,
-            'policyError':None,'directoriesDone':0,'directoriesTotal':62,'phase':phase,'durationSeconds':0}
+            'retryingTimeouts':0,'policyError':None,'directoriesDone':0,'directoriesTotal':62,'phase':phase,'durationSeconds':0}
 
 
 STATE = {'running': False, 'error': None, 'lastSync': None, **sync_progress()}
+SYNC_STOP = threading.Event()
+
+
+class SyncStopped(Exception):
+    pass
+
+
+def check_sync_stop():
+    if SYNC_STOP.is_set():
+        raise SyncStopped()
+
+
+def stop_sync():
+    with LOCK:
+        if STATE['running'] and STATE['phase'] not in ('complete', 'failed', 'stopped'):
+            SYNC_STOP.set()
+            STATE['stopping'] = True
+
+
 LOCK = threading.Lock()
 RUNTIME_LOCK = threading.RLock()
 SETTINGS_LOCK = threading.Lock()
@@ -561,6 +580,7 @@ class S3:
             data = values
         self.region = settings['region'] if settings else REGION
         self.bucket = settings['bucket'] if settings else BUCKET
+        self.cancellable = False
         self.auth = data['accessKeyId'].strip() + ':' + data['secretAccessKey'].strip()
         if not all(data.get(k, '').strip() for k in ['accessKeyId', 'secretAccessKey']):
             raise ValueError('Soubor s přístupovými údaji není vyplněný')
@@ -569,7 +589,47 @@ class S3:
         config = 'user = ' + json.dumps(self.auth) + '\n'
         suffix = 'amazonaws.com.cn' if self.region.startswith('cn-') else 'amazonaws.com'
         output = ['--output',str(destination)] if destination is not None else []
-        proc = subprocess.run(['curl', '--silent', '--show-error', '--connect-timeout', '10', '--max-time', str(timeout), '--max-filesize', '150000000', '--aws-sigv4', 'aws:amz:'+self.region+':s3', '--config', '-', '--write-out', '\n%{http_code}', *output, 'https://s3.'+self.region+'.'+suffix+'/'+self.bucket+'/'+path], input=config.encode(), capture_output=True)
+        args = ['curl', '--silent', '--show-error', '--connect-timeout', '10', '--max-time', str(timeout), '--max-filesize', '150000000', '--aws-sigv4', 'aws:amz:'+self.region+':s3', '--config', '-', '--write-out', '\n%{http_code}', *output, 'https://s3.'+self.region+'.'+suffix+'/'+self.bucket+'/'+path]
+        attempt = 0
+        while True:
+            if self.cancellable:
+                check_sync_stop()
+                with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                    payload = config.encode()
+                    while True:
+                        try:
+                            stdout, _ = child.communicate(payload, timeout=0.25)
+                            break
+                        except subprocess.TimeoutExpired:
+                            payload = None
+                            if SYNC_STOP.is_set():
+                                child.kill()
+                                child.communicate()
+                                raise SyncStopped()
+                    proc = subprocess.CompletedProcess(args, child.returncode, stdout)
+                check_sync_stop()
+            else:
+                proc = subprocess.run(args, input=config.encode(), capture_output=True)
+            status = proc.stdout.rpartition(b'\n')[2]
+            transient = proc.returncode in (5, 6, 7, 18, 28, 52, 55, 56) or (
+                proc.returncode == 0 and status in (b'408', b'429', b'500', b'502', b'503', b'504'))
+            resume_timeout = self.cancellable and proc.returncode == 28
+            if not transient or (attempt >= 3 and not resume_timeout):
+                break
+            delay = min(60, 2**min(attempt, 6))
+            attempt += 1
+            if resume_timeout:
+                with LOCK:
+                    STATE['retryingTimeouts'] += 1
+                try:
+                    SYNC_STOP.wait(delay)
+                finally:
+                    with LOCK:
+                        STATE['retryingTimeouts'] -= 1
+            elif self.cancellable:
+                SYNC_STOP.wait(delay)
+            else:
+                time.sleep(delay)
         if proc.returncode:
             raise RuntimeError('Připojení k S3 selhalo (curl ' + str(proc.returncode) + ')')
         body, status = proc.stdout.rsplit(b'\n', 1)
@@ -615,11 +675,23 @@ def ingest():
         ingest_unlocked()
 
 
+@contextmanager
+def sync_workers():
+    with ThreadPoolExecutor(max_workers=IMPORT_WORKERS) as executor:
+        try:
+            yield executor
+        except BaseException:
+            # Release other workers from timeout retries before joining the pool.
+            SYNC_STOP.set()
+            raise
+
+
 def parallel_results(executor, items, function):
     """Bound both network requests and completed files waiting for the DB writer."""
     iterator = iter(items)
     pending = {}
     def submit_one():
+        check_sync_stop()
         try:
             item = next(iterator)
         except StopIteration:
@@ -813,6 +885,7 @@ def ingest_unlocked():
     with LOCK:
         STATE.update(running=True,error=None,**sync_progress('listing'))
     try:
+        check_sync_stop()
         if ACTIVE_SETTINGS and policy_key_path(ACTIVE_SETTINGS).is_file():
             with LOCK:
                 STATE['phase']='policy'
@@ -823,7 +896,9 @@ def ingest_unlocked():
                     STATE['policyError']=str(error) if isinstance(error,ValueError) else 'settingsFailed'
             with LOCK:
                 STATE['phase']='listing'
+        check_sync_stop()
         client = S3(CREDENTIALS)
+        client.cancellable = True
         now = utc_now()
         policy = Retention(ACTIVE_SETTINGS or {},now)
         cutoff_ts = policy.cutoff
@@ -835,6 +910,7 @@ def ingest_unlocked():
         with LOCK:
             STATE['directoriesTotal'] = len(directories)
         with connect() as db:
+            db.set_progress_handler(SYNC_STOP.is_set, 10000)
             if 'fullHours' in (ACTIVE_SETTINGS or {}):
                 with db:
                     db.execute("DELETE FROM metadata WHERE key='retentionSync'")
@@ -849,7 +925,7 @@ def ingest_unlocked():
             known = {row['key']:row['etag'] for row in db.execute('SELECT key,etag FROM files LEFT JOIN omitted_history h ON h.file=key LEFT JOIN omission_policy p ON p.file=key WHERE newest IS NULL OR newest < ? OR policy=?', (cutoff_ts,policy.signature))}
         # A private temporary directory holds at most four compressed files. Only
         # one file is parsed in memory, and only this thread writes SQLite.
-        with tempfile.TemporaryDirectory(prefix='csa-import-',dir=DB.parent) as temporary, ThreadPoolExecutor(max_workers=IMPORT_WORKERS) as executor:
+        with tempfile.TemporaryDirectory(prefix='csa-import-',dir=DB.parent) as temporary, sync_workers() as executor:
             files = {}
             for (source,_), listed in parallel_results(executor,directories,lambda item:list(client.list(item[1]))):
                 for key,etag in listed:
@@ -871,17 +947,21 @@ def ingest_unlocked():
                     Path(path).write_bytes(client.get(urllib.parse.quote(key,safe='/')))
                 return path
             with connect() as db:
+                db.set_progress_handler(SYNC_STOP.is_set, 10000)
                 for (source,key,etag),path in parallel_results(executor,pending,download):
                     try:
+                        check_sync_stop()
                         details = []
                         newest_omitted = None
                         def retain(ts,ip,labels):
                             nonlocal newest_omitted
+                            check_sync_stop()
                             if policy.keep(ts,ip,labels):
                                 return True
                             newest_omitted = ts if newest_omitted is None else max(ts,newest_omitted)
                             return False
                         rows = parse_log(path,source,key,details,retain)
+                        check_sync_stop()
                         with db:
                             db.execute('DELETE FROM omitted_history WHERE file=?', (key,))
                             db.execute('DELETE FROM omission_policy WHERE file=?',(key,))
@@ -903,6 +983,7 @@ def ingest_unlocked():
                     del rows, details
                 with LOCK:
                     STATE['phase'] = 'cleanup'
+                check_sync_stop()
                 synced = utc_now().isoformat()
                 with db:
                     cutoff = utc_now()-dt.timedelta(days=HISTORY_DAYS+1)
@@ -924,10 +1005,14 @@ def ingest_unlocked():
         # Do not echo credentials, response bodies, or arbitrary exception text.
         message = str(error) if isinstance(error,(RuntimeError,ValueError)) else type(error).__name__
         with LOCK:
-            STATE.update(error=message,phase='failed')
+            if isinstance(error, SyncStopped) or (isinstance(error, sqlite3.OperationalError) and SYNC_STOP.is_set() and str(error)=='interrupted'):
+                STATE.update(error=None,phase='stopped')
+            else:
+                STATE.update(error=message,phase='failed')
     finally:
         with LOCK:
-            STATE.update(running=False,durationSeconds=round(time.perf_counter()-started,2))
+            SYNC_STOP.clear()
+            STATE.update(running=False,stopping=False,durationSeconds=round(time.perf_counter()-started,2))
 
 
 def start_sync():
@@ -1373,7 +1458,7 @@ def tracked_report(params, database):
         return report(params,database)
     def update(done,total,remaining):
         with LOCK:
-            REPORT_PROGRESS[token] = dict(done=done,total=total,remaining=remaining)
+            REPORT_PROGRESS[token] = dict(done=done,total=total,remaining=remaining,updated=time.monotonic())
     try:
         return report(params,database,update)
     finally:
@@ -1431,13 +1516,34 @@ def report(params, database=None, progress=None):
                         SUM(e.sent) AS sent,SUM(e.received) AS received
                  FROM events e"""+details+""" WHERE e.source=? AND e.ts>=? AND e.ts<? """+''.join(' AND '+term for term in extra)+"""
                  GROUP BY e.ip,e.identities,e.scope,effective_scope ORDER BY MIN(e.ts),MIN(e.rowid)"""
-        started = time.monotonic()
-        duration = (end-start).total_seconds()
         if progress:
+            # Empty history, cached aggregates and full-detail hours have very different costs.
+            with REPORT_CACHE_LOCK:
+                cached = set(REPORT_PARTS)
+            periods = []
+            outstanding = Counter()
+            samples = {}
+            for hour in buckets:
+                left = max(hour,start.timestamp())
+                right = min(hour+3600,end.timestamp())
+                key = cache_key and cache_key+(left,right,tuple(extra),tuple(args))
+                if key is not None and key in cached:
+                    kind = 'cached'
+                elif bounds['from'] is None or right <= bounds['from'] or left > bounds['to']:
+                    kind = 'empty'
+                elif 'extended' in bounds and right <= boundary:
+                    kind = 'selective'
+                else:
+                    kind = 'full'
+                periods.append(kind)
+                outstanding[kind] += right-left
+
             progress(0,len(buckets),None)
         for completed,(hour,bucket) in enumerate(buckets.items(),1):
             left=max(hour,start.timestamp())
             right=min(hour+3600,end.timestamp())
+            if progress:
+                sample_start = time.monotonic()
             rows=report_part(cache_key and cache_key+(left,right,tuple(extra),tuple(args)),lambda:
                 [dict(row) for row in db.execute(sql,(source,left,right,*args))])
             for row in rows:
@@ -1475,9 +1581,21 @@ def report(params, database=None, progress=None):
                 item['missing'] += row['missing']
                 item['records'] += row['records']
             if progress:
-                covered = right-start.timestamp()
-                remaining = (time.monotonic()-started)*(duration-covered)/covered
-                progress(completed,len(buckets),max(0,round(remaining)))
+                kind = periods[completed-1]
+                width = right-left
+                outstanding[kind] -= width
+                recent = samples.setdefault(kind,deque(maxlen=6))
+                recent.append((time.monotonic()-sample_start,width))
+                remaining = 0
+                for group,seconds in outstanding.items():
+                    if seconds <= 0:
+                        continue
+                    observations = samples.get(group)
+                    if not observations or len(observations)<2:
+                        remaining = None
+                        break
+                    remaining += seconds * sum(t for t,_ in observations) / sum(w for _,w in observations)
+                progress(completed,len(buckets),remaining)
     return {'retentionAsOf':as_of[0] if as_of else None,'retention':window,'retentionPending':bool(retention_pending),'classification':breakdown if source=='firewall' else None,'totals': totals, 'series': list(buckets.values()), 'sourceCount':len(top), 'top': sorted(top.values(), key=lambda x: x['sent']+x['received'], reverse=True)[:top_limit], 'identities': sorted(options), 'coverage': bounds, 'lastSync': last[0] if last else None, 'subnet': subnet or None, 'revision': revision[0] if revision else '0'}
 
 
@@ -1687,7 +1805,9 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == '/api/report-progress':
                 token = urllib.parse.parse_qs(url.query).get('id',[''])[0]
                 with LOCK:
-                    state = REPORT_PROGRESS.get(token,{})
+                    state = dict(REPORT_PROGRESS.get(token,{}))
+                    if state:
+                        state['age'] = time.monotonic()-state.pop('updated')
                 return self.send(200,state)
             if url.path == '/api/cache/prune-status':
                 return self.send(200, prune_status())
@@ -1759,6 +1879,9 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path=='/api/settings/restore':
                     return self.send(200,restore_backup(data))
                 return self.send(200, update_connection(data, save=self.path=='/api/settings'))
+            if self.path == '/api/sync/stop':
+                stop_sync()
+                return self.send(202, {'ok':True})
             if self.path == '/api/sync':
                 start_sync()
                 return self.send(202, {'ok':True})

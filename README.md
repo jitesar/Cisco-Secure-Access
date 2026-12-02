@@ -1,10 +1,10 @@
 # CSA Traffic — Cisco Secure Access Traffic Dashboard
 
-[![Download latest release ZIP](https://img.shields.io/badge/Download-latest%20release%20ZIP-2ec4a6?style=for-the-badge&logo=github)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.13/csa-traffic-v0.13.zip)
+[![Download latest release ZIP](https://img.shields.io/badge/Download-latest%20release%20ZIP-2ec4a6?style=for-the-badge&logo=github)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.14/csa-traffic-v0.14.zip)
 
-**[Download ZIP (v0.13)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.13/csa-traffic-v0.13.zip)** · [Latest release and installation notes](https://github.com/jitesar/Cisco-Secure-Access/releases/latest)
+**[Download ZIP (v0.14)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.14/csa-traffic-v0.14.zip)** · [Latest release and installation notes](https://github.com/jitesar/Cisco-Secure-Access/releases/latest)
 
-Local application, version 0.13, for analyzing traffic volumes from Cisco Secure Access logs exported to Amazon S3. Filter by subnet, IP range, address list or identity, select a time period within the last 30 days, and view upload/download totals and an hourly chart.
+Local application, version 0.14, for analyzing traffic volumes from Cisco Secure Access logs exported to Amazon S3. Filter by subnet, IP range, address list or identity, select a time period within the last 30 days, and view upload/download totals and an hourly chart.
 
 ![CSA Traffic dashboard showing Cloud Firewall traffic, a saved IP range filter, report exports and an hourly chart](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.11/csa-traffic-firewall-dashboard.png)
 
@@ -12,7 +12,7 @@ The application runs on your computer and reads your S3 logs. It requires Python
 
 ## Quick start
 
-1. Download the **[v0.13 application ZIP](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.13/csa-traffic-v0.13.zip)**, extract it, and open the folder containing `app.py`. Alternatively, clone the repository:
+1. Download the **[v0.14 application ZIP](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.14/csa-traffic-v0.14.zip)**, extract it, and open the folder containing `app.py`. Alternatively, clone the repository:
 
    ```sh
    git clone https://github.com/jitesar/Cisco-Secure-Access.git
@@ -127,6 +127,7 @@ Save the periods and use **Load new logs** to apply them. Changing the report fi
 After the initial connection or configuration restore, refresh data manually using the synchronization button. The importer:
 
 - Checks the UTC date folders overlapping the selected rolling window for both sources, including paginated S3 results. Up to four listing requests run concurrently, so late-arriving logs in older directories remain discoverable.
+- During synchronization, an S3 timeout (curl 28) automatically retries the affected listing page or file. The delay increases up to one minute. Use **Stop** to interrupt the wait or download. Previously committed files stay in the cache.
 - Compares the S3 listing with the local key/ETag manifest and downloads new, changed or incompletely retained files needed for the current selection. Missing detail fields in an otherwise unchanged cached file do not trigger a full re-download; they are fetched on demand when a transfer is expanded.
 - Downloads up to four files concurrently into a private temporary directory. A single database writer parses one file at a time and commits each complete file atomically. The number of queued downloads is bounded. Newer date directories are prioritized.
 - Displays separate progress for checking S3 folders, importing new/changed files and cleanup, followed by imported/unchanged file counts and elapsed time.
