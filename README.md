@@ -78,6 +78,8 @@ Select a row or source IP in **Top source IP addresses** to open its individual 
 
 Select a record's timestamp or row to expand it. The panel shows identities, exact counters and the available original fields, including destination IP/port, protocol or HTTP method, action, rule IDs and session timestamps. Proxy records can also include hostname, URL and HTTP status. Missing fields are explicitly marked; each row is a log record rather than an individual packet.
 
+![Individual Web Proxy transfers with the HTTP method filter open](docs/screenshots/transfer-details.png)
+
 ![Transfer drill-down showing destination selection, sortable web proxy records and expanded log details](docs/screenshots/expanded-transfer.png)
 
 Older caches remain readable. Expanding an older record downloads only its source file from your configured S3 storage to backfill the available details. The application checks that the file still matches the cached records before attaching details. Normal synchronization skips unchanged files even if their details have not been cached yet. New or changed files include their details on import. S3 data is never changed.
@@ -85,8 +87,6 @@ Older caches remain readable. Expanding an older record downloads only its sourc
 Sorting uses the fields currently available in the local cache and does not download missing details just to sort. If loading details changes a destination/protocol/action sort, select **Refresh order** in the panel before moving to another page.
 
 If the cache changes during browsing, refresh the main report before reopening the transfers. This prevents combining pages from different cache versions. Source-file paths and customer S3 prefixes are not included in detail responses. Fields longer than 16,384 characters are explicitly marked as truncated. Detailed fields, including URLs and identities, are stored in the local cache and should be treated as private report data.
-
-![Individual Web Proxy transfers with the HTTP method filter open](docs/screenshots/transfer-details.png)
 
 ### Measurement details
 
