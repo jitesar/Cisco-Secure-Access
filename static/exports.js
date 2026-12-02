@@ -174,9 +174,10 @@ function reportPDF(documents, translate, formatTime, formatBytes) {
   const reportTitle=documents.length>1?translate('reportBoth'):
     [translate('reportTitle'),sourceName(documents[0])].filter(Boolean).join(' · ');
   const {from,to,zone}=documents[0].period;
-  const periodFormat=new Intl.DateTimeFormat(language==='cs'?'cs-CZ':'en-GB',{
-    timeZone:zone,year:'numeric',month:language==='cs'?'numeric':'short',day:'numeric',
-    hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+  const english=language==='en';
+  const periodFormat=new Intl.DateTimeFormat(english?'en-US':'cs-CZ',{
+    timeZone:zone,year:'numeric',month:english?'short':'numeric',day:'numeric',
+    hour:'numeric',minute:'2-digit',hourCycle:english?'h12':'h23'
   });
   const footerTitle=reportTitle+' · '+periodFormat.formatRange(new Date(from),new Date(to));
   let canvas,ctx,y,sourceTitle;
@@ -327,10 +328,10 @@ function reportPDF(documents, translate, formatTime, formatBytes) {
       paragraph(row.map(v=>typeof v==='number'?numberFormat.format(v):v).join(': '),inMeasurementNotes);
     }
     const panelGap=36;
-    const directionHeight=250,totalHeight=directionHeight*1.5;
+    const plotHeight=250;
     const received=[1,'received','#49ddc2'],sent=[2,'sent','#b59aff'];
     const charts=[[received],[sent],[received,sent]];
-    sectionHeading(translate('chartTitle'),'#75dbdf',98+2*directionHeight+totalHeight+charts.length*44+(charts.length-1)*panelGap);
+    sectionHeading(translate('chartTitle'),'#75dbdf',98+charts.length*(plotHeight+44)+(charts.length-1)*panelGap);
     const series=documentData.series;
     const left=M+110,right=W-M,dx=(right-left)/Math.max(1,series.length);
     ctx.font='17px sans-serif';ctx.fillStyle='#b6c8da';
@@ -338,7 +339,6 @@ function reportPDF(documents, translate, formatTime, formatBytes) {
     let bottom=y+24;
     for(const [panelIndex,layers] of charts.entries()){
       const combined=layers.length>1;
-      const plotHeight=combined?totalHeight:directionHeight;
       const [column,key,color]=combined?[3,'combinedChart','#e2ecf6']:layers[0];
       if(panelIndex>0){
         ctx.fillStyle='#283c50';
