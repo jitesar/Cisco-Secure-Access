@@ -6,7 +6,9 @@
 
 Local application, version 0.17, for analyzing traffic volumes from Cisco Secure Access logs exported to Amazon S3. Filter by subnet, IP range, address list or identity, select a time period within the last 30 days, and view upload/download totals and an hourly chart.
 
-![CSA Traffic dashboard showing Cloud Firewall traffic, a saved IP range filter, report exports and an hourly chart](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.11/csa-traffic-firewall-dashboard.png)
+![Web Proxy dashboard with source IP filters, saved filters and sync coverage](docs/screenshots/dashboard-filters.png)
+
+![Traffic totals, hourly volume and the top source IP addresses](docs/screenshots/traffic-overview.png)
 
 The application runs on your computer and reads your S3 logs. It requires Python 3.10+ and curl 7.75+ with `--aws-sigv4` support. There are no third-party Python or JavaScript dependencies. A current browser with Web Crypto support is required for encrypted configuration backups.
 
@@ -45,10 +47,6 @@ If you keep the same S3 path and region, leave both key fields blank to reuse th
 - View received and sent bytes, average throughput over the entire interval, an hourly chart, the 20 most active IP addresses, and CSV, XLS and PDF report exports.
 - Select Internet, Private Access or unclassified firewall traffic, based on the `Private Flow` field. When Private Flow is empty, an optional Rule ID mapping can supply the traffic type. Otherwise the record stays unclassified. Web proxy provides a separate Internet traffic view.
 - Use a preset or a custom From–To interval within the last 30 days, ending no later than the current time. The GUI accepts minute-level boundaries.
-
-![Web Proxy dashboard with source IP filters, saved filters and sync coverage](docs/screenshots/dashboard-filters.png)
-
-![Traffic totals, hourly volume and the top source IP addresses](docs/screenshots/traffic-overview.png)
 
 ### IP filter examples
 
