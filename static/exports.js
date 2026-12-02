@@ -26,26 +26,31 @@ function reportDocument(snapshot, translate, generated=new Date()) {
     [translate('csvIP'),q.get('subnet')||translate('allSources')],
     [translate('csvIdentity'),q.get('identity')||translate('allSources')],
     [translate('csvScope'),translate(({all:'allTraffic',internet:'internet',private:'private',unknown:'unknownTraffic'})[q.get('scope')])],
-    ...[['protocol',q.get('source')==='proxy'?'httpMethod':'networkProtocol'],['action','transferAction'],['destinationip','filterDestIP'],['destinationport','filterDestPort'],['servername','Server Name'],['ruleid','Rule ID']].filter(([key])=>q.get(key)).map(([key,label])=>[translate(label),q.get(key)]),
+    ...[['protocol',q.get('source')==='proxy'?'httpMethod':'networkProtocol'],['action','transferAction'],['destinationip','filterDestIP'],['destinationport','filterDestPort'],['servername','Server Name'],['ruleid','Rule ID']].filter(([key])=>q.get(key)).map(([key,label])=>[translate(label),key==='action'&&q.get('equivalentBlock')==='1'?'DENY / BLOCK':q.get(key)]),
     [translate('csvFrom'),stamp(q.get('from'))],
     [translate('csvTo'),stamp(q.get('to'))],
     [translate('reportSynced'),snapshot.lastSync?stamp(snapshot.lastSync):translate('reportNotSynced')],
     [translate('reportCoverage'),snapshot.coverage.records ? stamp(snapshot.coverage.from*1000)+' - '+stamp(snapshot.coverage.to*1000) : translate('noHistory')],
-    [],[translate('summary')],
+    []
+  ];
+  const summaryIndex=rows.length;
+  rows.push([translate('summary')],
     [translate('csvReceived'),totals.received],
     [translate('csvSent'),totals.sent],
     [translate('reportTotalBytes'),total],
     [translate('reportRecords'),totals.records],
-    [translate('reportRate'),total*8/seconds],
+    [translate('reportRate'),total*8/seconds]);
+  const afterSummary=rows.length;
+  rows.push(
     [translate('reportMissing'),totals.missing],
     [translate('reportUnknown'),totals.unknown],
     [],[translate('reportNotes')],
     [translate('notice')], [translate('chartNote')],
     [translate('reportTimeNote',{zone})],
     [translate('reportSessionNote')],
-    [translate('reportPrecision')],
-  ];
+    [translate('reportPrecision')]);
   for(const note of retentionNotes(snapshot,translate))rows.push([note]);
+  const classificationIndex=snapshot.classification?rows.length+1:null;
   if(snapshot.classification){
     rows.push([], [translate('classificationTitle')], [translate('classificationHint')],
       [translate('trafficType'),translate('reportRecords'),translate('reportTotalBytes')]);
@@ -63,7 +68,8 @@ function reportDocument(snapshot, translate, generated=new Date()) {
   const top=[translate('sourceIP'),translate('csvReceived'),translate('csvSent'),translate('reportTotalBytes'),translate('reportRecords')];
   const series=snapshot.series.map(x=>[stamp(x.ts*1000),x.received,x.sent,x.received+x.sent]);
   const ips=snapshot.top.map(x=>[x.label==='Neznámá IP'?translate('unknownIP'):x.label,x.received,x.sent,x.received+x.sent,x.records]);
-  return {metadata:rows, hourly,top,series,seriesTimes:snapshot.series.map(x=>x.ts*1000),ips, rows:[...rows,[],[translate('chartTitle')],hourly,...series,[],[translate('topTitle')],top,...ips]};
+  const summary={total,received:totals.received,sent:totals.sent,records:totals.records,rate:total*8/seconds};
+  return {summary,summaryIndex,afterSummary,classificationIndex,classification:snapshot.classification,metadata:rows, hourly,top,series,seriesTimes:snapshot.series.map(x=>x.ts*1000),ips, rows:[...rows,[],[translate('chartTitle')],hourly,...series,[],[translate('topTitle')],top,...ips]};
 }
 
 function reportCSV(rows) {
@@ -162,11 +168,35 @@ function reportXLS(rows) {
 
 // A4 PDF with browser-rendered Unicode text and charts; no remote fonts or libraries.
 // JPEG page images keep Czech glyphs identical to the UI on every PDF viewer.
-function reportPDF(documentData, translate, formatTime, formatBytes) {
-  const W=1240,H=1754,M=80,pages=[];let canvas,ctx,y;
-  const page=()=>{canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);ctx.fillStyle='#0a786d';ctx.font='bold 20px sans-serif';ctx.fillText('CISCO SECURE ACCESS / CSA TRAFFIC',M,55);y=110};
-  const finish=()=>{ctx.fillStyle='#65758a';ctx.font='18px sans-serif';ctx.fillText('CSA Traffic',M,H-40);ctx.textAlign='right';ctx.fillText(String(pages.length+1),W-M,H-40);ctx.textAlign='left';pages.push(canvas.toDataURL('image/jpeg',0.94));};
+function reportPDF(documents, translate, formatTime, formatBytes) {
+  const W=1240,H=1754,M=80,pages=[null],links=[],sections=[];
+  let canvas,ctx,y,sourceTitle;
+  const page=()=>{
+    canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
+    ctx=canvas.getContext('2d');ctx.fillStyle='#101c2c';ctx.fillRect(0,0,W,H);
+    ctx.fillStyle='#70dfc9';ctx.font='bold 20px sans-serif';ctx.fillText('CISCO SECURE ACCESS / CSA TRAFFIC',M,55);y=118;
+  };
+  const finish=()=>{
+    ctx.fillStyle='#9bb0c6';ctx.font='18px sans-serif';
+    ctx.fillText(translate('pdfContents'),M,H-40);
+    links.push({page:pages.length,x:M-6,y:H-65,w:ctx.measureText(translate('pdfContents')).width+12,h:38,target:0,top:0});
+    ctx.textAlign='right';ctx.fillText(String(pages.length+1),W-M,H-40);ctx.textAlign='left';
+    pages.push(canvas.toDataURL('image/jpeg',0.94));
+  };
   const space=height=>{if(y+height>H-85){finish();page()}};
+  const sectionHeading=(label,color,bodyHeight,source=false)=>{
+    const height=source?64:48;
+    space(height+36+bodyHeight);
+    const top=y-8;
+    sections.push({label:source?translate('reportTitle'):label,color,sourceTitle,target:pages.length,top:top-8});
+    ctx.fillStyle=source?'#20394a':'#1b2c40';
+    ctx.fillRect(M,top,W-2*M,height);
+    ctx.fillStyle=color;
+    ctx.fillRect(M,top,5,height);
+    ctx.font=source?'bold 36px sans-serif':'bold 26px sans-serif';
+    ctx.fillText(label,M+20,top+(source?44:33),W-2*M-40);
+    y=top+height+40;
+  };
   const lines=(text,width)=>{
     const result=[];
     for(const sourceLine of String(text).split('\n')){
@@ -180,58 +210,216 @@ function reportPDF(documentData, translate, formatTime, formatBytes) {
       }result.push(line);
     }return result;
   };
-  const paragraph=(text,bold=false)=>{ctx.font=(bold?'bold ':'')+'22px sans-serif';const wrapped=lines(text,W-2*M);for(const line of wrapped){space(32);ctx.font=(bold?'bold ':'')+'22px sans-serif';ctx.fillStyle=bold?'#132e47':'#31455b';ctx.fillText(line,M,y);y+=32}y+=8};
+  const paragraph=(text,bold=false)=>{ctx.font=(bold?'bold ':'')+'22px sans-serif';const wrapped=lines(text,W-2*M);for(const line of wrapped){space(32);ctx.font=(bold?'bold ':'')+'22px sans-serif';ctx.fillStyle=bold?'#eef4fc':'#c3d1e0';ctx.fillText(line,M,y);y+=32}y+=8};
   const table=(heading,rows,widths)=>{
-    const header=()=>{space(72);ctx.fillStyle='#e8f2f3';ctx.fillRect(M,y-24,W-2*M,42);ctx.font='bold 17px sans-serif';ctx.fillStyle='#173c50';let x=M+10;heading.forEach((h,i)=>{ctx.fillText(h,x,y,widths[i]-20);x+=widths[i]});y+=48};header();
-    for(const row of rows){
-      ctx.font='19px sans-serif';const cells=row.map((v,i)=>lines(v,widths[i]-24));const height=Math.max(...cells.map(x=>x.length))*27+18;
+    const header=()=>{space(72);ctx.fillStyle='#23384a';ctx.fillRect(M,y-24,W-2*M,42);ctx.font='bold 17px sans-serif';ctx.fillStyle='#a7eddf';let x=M+10;heading.forEach((h,i)=>{ctx.fillText(h,x,y,widths[i]-20);x+=widths[i]});y+=18};header();
+    const lineHeight=27, padding=8;
+    for(const [index,row] of rows.entries()){
+      ctx.font='19px sans-serif';
+      const cells=row.map((value,i)=>lines(value,widths[i]-24));
+      const height=Math.max(...cells.map(cell=>cell.length))*lineHeight+2*padding;
       if(y+height>H-85){finish();page();header()}
-      let x=M+10;ctx.font='19px sans-serif';ctx.fillStyle='#263c52';cells.forEach((cell,i)=>{cell.forEach((line,j)=>ctx.fillText(line,x,y+j*27));x+=widths[i]});y+=height;
-      ctx.strokeStyle='#e0e7ed';ctx.beginPath();ctx.moveTo(M,y-13);ctx.lineTo(W-M,y-13);ctx.stroke();
+      if(index%2===1){
+        ctx.fillStyle='#162638';
+        ctx.fillRect(M,y,W-2*M,height);
+      }
+      let x=M+10;
+      ctx.font='19px sans-serif';
+      ctx.textBaseline='middle';
+      ctx.fillStyle='#d0deec';
+      cells.forEach((cell,i)=>{
+        const firstCenter=y+(height-(cell.length-1)*lineHeight)/2;
+        cell.forEach((line,j)=>ctx.fillText(line,x,firstCenter+j*lineHeight));
+        x+=widths[i];
+      });
+      ctx.textBaseline='alphabetic';
+      y+=height;
+      ctx.fillStyle='#314356';
+      ctx.fillRect(M,y-1,W-2*M,1);
     }y+=25;
   };
-  page();paragraph(translate('reportTitle'),true);
-  const headings=new Set([translate('summary'),translate('reportNotes')]);
-  const numberFormat=new Intl.NumberFormat(language==='en'?'en-GB':'cs-CZ',{maximumFractionDigits:2});
-  for(const row of documentData.metadata.slice(1)){if(!row.length){y+=12;continue}const heading=headings.has(row[0]);if(heading)space(100);paragraph(row.map(v=>typeof v==='number'?numberFormat.format(v):v).join(': '),heading)}
-  space(440);paragraph(translate('chartTitle'),true);
-  const series=documentData.series, max=Math.max(1,...series.map(r=>r[3]));
-  const left=M+110,top=y+20,bottom=top+245,right=W-M,dx=(right-left)/Math.max(1,series.length);
-  ctx.font='17px sans-serif';
-  for(let i=0;i<=4;i++){const yy=bottom-i*245/4;ctx.strokeStyle='#dce5ed';ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(right,yy);ctx.stroke();ctx.fillStyle='#53677a';ctx.fillText(formatBytes(max*i/4),M,yy+5)}
-  series.forEach((r,i)=>{const x=left+i*dx,rx=r[1]/max*245,tx=r[2]/max*245;ctx.fillStyle='#24b99c';ctx.fillRect(x,bottom-rx,Math.max(.5,dx*.8),rx);ctx.fillStyle='#8875df';ctx.fillRect(x,bottom-rx-tx,Math.max(.5,dx*.8),tx)});
-  for(let i=0;i<series.length;i+=Math.max(1,Math.ceil(series.length/4))){ctx.fillStyle='#53677a';ctx.fillText(formatTime(documentData.seriesTimes[i]),Math.min(left+i*dx,W-M-185),bottom+30)}
-  y=bottom+75;paragraph(translate('received')+' = '+translate('reportGreen')+' / '+translate('sent')+' = '+translate('reportPurple'));
-  space(150);paragraph(translate('topTitle'),true);table(documentData.top,documentData.ips.map(r=>r.map(String)),[360,180,180,180,180]);
-  space(150);paragraph(translate('hourlyVolume'),true);table(documentData.hourly,series.map(r=>r.map(String)),[420,220,220,220]);
-  finish();return reportPDFPages(pages,W,H);
+  const drawCards=(cards,columns)=>{
+    const gap=14,height=122,width=(W-2*M-(columns-1)*gap)/columns;
+    for(const [index,[label,value,hint,accent]] of cards.entries()){
+      const x=M+(index%columns)*(width+gap),top=y+Math.floor(index/columns)*(height+gap);
+      ctx.fillStyle=label==='total'?'#143d40':'#192b3e';
+      ctx.fillRect(x,top,width,height);
+      ctx.fillStyle=accent;ctx.fillRect(x,top,4,height);
+      ctx.font='20px sans-serif';ctx.fillText(translate(label),x+22,top+30,width-44);
+      ctx.fillStyle='#eef4fc';ctx.font='bold 34px sans-serif';
+      ctx.fillText(value,x+22,top+75,width-44);
+      ctx.font='17px sans-serif';ctx.fillStyle='#b9ccdc';
+      ctx.fillText(hint,x+22,top+105,width-44);
+    }
+    const rows=Math.ceil(cards.length/columns);
+    y+=rows*height+(rows-1)*gap+32;
+  };
+  for(const documentData of documents){
+    sourceTitle=documentData.title||documentData.metadata.find(row=>row[0]===translate('csvSource'))?.[1]||translate('reportTitle');
+    page();sectionHeading(sourceTitle,'#70dfc9',48,true);
+    const numberFormat=new Intl.NumberFormat(language==='en'?'en-GB':'cs-CZ',{maximumFractionDigits:2});
+    for(let i=1;i<documentData.metadata.length;i++){
+      const row=documentData.metadata[i];
+      if(i===documentData.summaryIndex){
+        sectionHeading(row[0],'#70dfc9',290);
+        const summary=documentData.summary;
+        const exact=n=>numberFormat.format(n)+' B';
+        const cards=[
+          ['total',formatBytes(summary.total),translate('recordCount',{n:numberFormat.format(summary.records)})+' · '+exact(summary.total),'#78e5d1'],
+          ['receivedData',formatBytes(summary.received),exact(summary.received),'#49ddc2'],
+          ['sentData',formatBytes(summary.sent),exact(summary.sent),'#b59aff'],
+          ['averageRate',rate(summary.rate),translate('averageHint'),'#aac1de']
+        ];
+        drawCards(cards,2);
+        i=documentData.afterSummary-1;
+        continue;
+      }
+      if(i===documentData.classificationIndex){
+        const groups=documentData.classification;
+        const cards=[
+          ['internet',[groups.internet,groups.mappedInternet],'#71d9ff'],
+          ['private',[groups.private,groups.mappedPrivate],'#b59aff'],
+          ['unknownTraffic',[groups.unknown],'#f4cb83']
+        ].map(([label,parts,color])=>{
+          const count=parts.reduce((sum,part)=>sum+part.records,0);
+          const volume=parts.reduce((sum,part)=>sum+part.bytes,0);
+          return [label,formatBytes(volume),translate('recordCount',{n:numberFormat.format(count)}),color];
+        });
+        const hint=translate('classificationHint');
+        ctx.font='22px sans-serif';
+        sectionHeading(translate('trafficType'),'#bca8ff',230+32*lines(hint,W-2*M).length);
+        paragraph(hint);drawCards(cards,3);
+        const headerIndex=i+2,groupCount=Object.keys(groups).length;
+        table(documentData.metadata[headerIndex],documentData.metadata.slice(headerIndex+1,headerIndex+1+groupCount)
+          .map(([label,count,volume])=>[label,numberFormat.format(count),numberFormat.format(volume)]),[530,250,300]);
+        i=headerIndex+groupCount;
+        continue;
+      }
+      if(!row.length){y+=12;continue}
+      if(row.length===1 && row[0]===translate('reportNotes')){
+        sectionHeading(row[0],'#f4cb83',80);
+        continue;
+      }
+      paragraph(row.map(v=>typeof v==='number'?numberFormat.format(v):v).join(': '));
+    }
+    sectionHeading(translate('chartTitle'),'#75dbdf',390);
+    const series=documentData.series, max=Math.max(4,...series.map(r=>r[3]));
+    const left=M+110,top=y+20,bottom=top+245,right=W-M,dx=(right-left)/Math.max(1,series.length);
+    ctx.font='17px sans-serif';
+    for(let i=0;i<=4;i++){const yy=bottom-i*245/4;ctx.strokeStyle='#364759';ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(right,yy);ctx.stroke();ctx.fillStyle='#b6c8da';ctx.fillText(formatBytes(max*i/4),M,yy+5)}
+    series.forEach((r,i)=>{const x=left+i*dx,rx=r[1]/max*245,tx=r[2]/max*245;ctx.fillStyle='#49ddc2';ctx.fillRect(x,bottom-rx,Math.max(.5,dx*.8),rx);ctx.fillStyle='#b59aff';ctx.fillRect(x,bottom-rx-tx,Math.max(.5,dx*.8),tx)});
+    const ticks=Math.min(5,series.length);
+    let previousEnd=left-20;
+    for(let tick=0;tick<ticks;tick++){
+      const index=Math.round(tick*(series.length-1)/Math.max(1,ticks-1));
+      const label=formatTime(documentData.seriesTimes[index]);
+      const width=ctx.measureText(label).width;
+      const x=Math.max(left,Math.min(right-width,left+(index+0.5)*dx-width/2));
+      if(x<previousEnd+16)continue;
+      ctx.fillStyle='#b6c8da';ctx.fillText(label,x,bottom+30);previousEnd=x+width;
+    }
+    let legendX=left;
+    for(const [key,color] of [['received','#49ddc2'],['sent','#b59aff']]){
+      ctx.fillStyle=color;ctx.fillRect(legendX,bottom+55,18,14);
+      ctx.fillStyle='#e2ecf6';ctx.font='19px sans-serif';
+      ctx.fillText(translate(key),legendX+28,bottom+69);
+      legendX+=ctx.measureText(translate(key)).width+65;
+    }
+    y=bottom+116;
+    sectionHeading(translate('topTitle'),'#90caff',120);table(documentData.top,documentData.ips.map(r=>r.map(String)),[360,180,180,180,180]);
+    sectionHeading(translate('hourlyVolume'),'#aebfff',120);table(documentData.hourly,series.map(r=>r.map(String)),[420,220,220,220]);
+    finish();
+  }
+  page();ctx.font='bold 44px sans-serif';ctx.fillStyle='#eef4fc';ctx.fillText(translate('pdfContents'),M,y+26);y+=100;
+  let previousSource;
+  for(const entry of sections){
+    if(previousSource!==entry.sourceTitle){
+      ctx.font='bold 24px sans-serif';ctx.fillStyle='#70dfc9';ctx.fillText(entry.sourceTitle,M,y);y+=32;
+      previousSource=entry.sourceTitle;
+    }
+    ctx.fillStyle='#192b3e';ctx.fillRect(M,y-3,W-2*M,49);
+    ctx.fillStyle=entry.color;ctx.fillRect(M,y-3,4,49);
+    ctx.font='22px sans-serif';ctx.fillText(entry.label,M+20,y+29);
+    ctx.textAlign='right';ctx.fillText(String(entry.target+1),W-M-20,y+29);ctx.textAlign='left';
+    links.push({...entry,page:0,x:M,y:y-3,w:W-2*M,h:49});
+    y+=57;
+    if(entry.label===translate('hourlyVolume'))y+=32;
+  }
+  pages[0]=canvas.toDataURL('image/jpeg',0.94);
+  return reportPDFPages(pages,W,H,links);
 }
 
-function reportPDFPages(pages,width,height) {
+function reportPDFPages(pages,width,height,links=[]) {
   const encode=text=>new TextEncoder().encode(text),objects=[];
   const stream=(dictionary,bytes)=>exportJoin([encode('<< '+dictionary+' /Length '+bytes.length+' >>\nstream\n'),bytes,encode('\nendstream')]);
   objects.push(encode('<< /Type /Catalog /Pages 2 0 R >>'));
   objects.push(encode('<< /Type /Pages /Count '+pages.length+' /Kids ['+pages.map((_,i)=>(3+i*3)+' 0 R').join(' ')+'] >>'));
+  const annots=pages.map(()=>[]);
+  const annotationBase=3+3*pages.length;
+  links.forEach((link,index)=>annots[link.page].push((annotationBase+index)+' 0 R'));
   pages.forEach((url,i)=>{
     const id=3+i*3,base64=url.split(',')[1],raw=atob(base64),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
-    objects.push(encode('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Image '+(id+1)+' 0 R >> >> /Contents '+(id+2)+' 0 R >>'));
+    objects.push(encode('<< /Type /Page /Parent 2 0 R /Annots ['+annots[i].join(' ')+'] /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Image '+(id+1)+' 0 R >> >> /Contents '+(id+2)+' 0 R >>'));
     objects.push(stream('/Type /XObject /Subtype /Image /Width '+width+' /Height '+height+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode',bytes));
     objects.push(stream('',encode('q 595.28 0 0 841.89 0 0 cm /Image Do Q')));
   });
+  const px=x=>(x*595.28/width).toFixed(2),py=y=>((height-y)*841.89/height).toFixed(2);
+  for(const {x,y,w,h,target,top} of links){
+    objects.push(encode('<< /Type /Annot /Subtype /Link /Rect ['+[px(x),py(y+h),px(x+w),py(y)].join(' ')+'] /Border [0 0 0] /Dest ['+(3+3*target)+' 0 R /FitH '+py(top)+'] >>'));
+  }
   const parts=[encode('%PDF-1.4\n%CSA\n')],offsets=[0];let length=parts[0].length;
   objects.forEach((object,i)=>{offsets.push(length);const bytes=exportJoin([encode((i+1)+' 0 obj\n'),object,encode('\nendobj\n')]);parts.push(bytes);length+=bytes.length});
   parts.push(encode('xref\n0 '+offsets.length+'\n0000000000 65535 f \n'+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+offsets.length+' /Root 1 0 R >>\nstartxref\n'+length+'\n%%EOF\n'));
   return exportJoin(parts);
 }
 
-function downloadReport(format) {
-  if(!current||loading)return;
+function otherReportQuery(applied){
+  const q=new URLSearchParams(applied);
+  const proxy=applied.get('source')==='firewall';
+  q.set('source',proxy?'proxy':'firewall');
+  // The protocol control stores an IP protocol or an HTTP method depending on the tab.
+  q.delete('protocol');
+  const action=(q.get('action')||'').toUpperCase();
+  if(proxy && action==='ALLOW')q.set('action','ALLOWED');
+  if(proxy && ['DENY','BLOCK'].includes(action))q.set('action','BLOCKED');
+  if(!proxy && action==='ALLOWED')q.set('action','ALLOW');
+  if(!proxy && action==='BLOCKED')q.set('equivalentBlock','1');
+  return q;
+}
+
+let exportBusy=false;
+async function downloadReport(format) {
+  if(!current||loading||exportBusy)return;
   const snapshot={...current,timeZone,query:new URLSearchParams(current.query),importWarning:lastStatus?.error?t('importError',{error:translateError(lastStatus.error)}):lastStatus?.running?t('reportImportRunning'):''};
-  const translate=(key,vars)=>t(key,vars),data=reportDocument(snapshot,translate);
+  const both=$('#report-both').checked;
+  const request=requestNo;
+  const generated=new Date();
+  exportBusy=true;
+  updateExportButtons();
   try {
-    const content=format==='csv'?reportCSV(data.rows):format==='xls'?reportXLS(data.rows):reportPDF(data,translate,value=>timefmt.format(new Date(value)),bytes);
+    let sections=[snapshot];
+    if(both){
+      $('#export-status').textContent=t('reportBuilding');
+      const query=otherReportQuery(snapshot.query);
+      const other=await api('/api/report?'+query);
+      if(request!==requestNo||!current)return;
+      const second={...other,query,timeZone:snapshot.timeZone,importWarning:snapshot.importWarning};
+      sections=query.get('source')==='proxy'?[snapshot,second]:[second,snapshot];
+    }
+    const docs=sections.map(section=>{
+      const doc=reportDocument(section,t,generated);
+      if(both){
+        doc.title=t(section.query.get('source')==='proxy'?'proxy':'firewall');
+        doc.metadata.push([t('reportFilterNote')]);
+        doc.rows.unshift([doc.title],[t('reportFilterNote')]);
+      }
+      return doc;
+    });
+    const rows=docs.flatMap((doc,i)=>i?[[],...doc.rows]:doc.rows);
+    const content=format==='csv'?reportCSV(rows):format==='xls'?reportXLS(rows):reportPDF(docs,t,chartDateFormatter(snapshot.timeZone).format,bytes);
     const mime={csv:'text/csv;charset=utf-8',xls:'application/vnd.ms-excel',pdf:'application/pdf'}[format];
     const url=URL.createObjectURL(new Blob([content],{type:mime})),a=document.createElement('a');
-    a.href=url;a.download='csa-traffic-'+wallValue(new Date(snapshot.query.get('from')),snapshot.timeZone).slice(0,10)+'.'+format;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    a.href=url;a.download='csa-traffic-'+(both?'complete-':'')+wallValue(new Date(snapshot.query.get('from')),snapshot.timeZone).slice(0,10)+'.'+format;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(_){error('exportFailed')}
+  finally{exportBusy=false;$('#export-status').textContent='';updateExportButtons()}
 }

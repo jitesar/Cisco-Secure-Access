@@ -48,3 +48,37 @@ const pdfText=new TextDecoder().decode(pdf);
 assert(pdfText.startsWith('%PDF-1.4'));assert(pdfText.includes('/Count 1'));
 const xref=Number(pdfText.match(/startxref\n(\d+)/)[1]);assert.equal(pdfText.slice(xref,xref+4),'xref');
 console.log('Report exports: CZ/EN metadata, numeric totals, empty reports, CSV formula protection, Unicode XLS, multi-sector XLS and PDF cross references OK');
+
+async function testCombinedExport(){
+  const nodes={'#report-both':{checked:true},'#export-status':{}};
+  const query=new URLSearchParams(snapshot.query);
+  query.set('protocol','UDP');
+  query.set('action','DENY');
+  let blob,clicked=false;
+  const canvasContext=new Proxy({measureText:text=>({width:String(text).length*8})},{get:(target,key)=>target[key]||(()=>{})});
+  Object.assign(context,{
+    current:{...snapshot,query},loading:false,lastStatus:null,requestNo:1,
+    $:key=>nodes[key],updateExportButtons(){},bytes:String,rate:String,Blob,
+    URL:{createObjectURL:value=>{blob=value;return 'blob:test'},revokeObjectURL(){}},
+    document:{createElement:tag=>tag==='canvas'?{getContext:()=>canvasContext,toDataURL:()=>'data:image/jpeg;base64,'+btoa('jpeg')}:{click:()=>{clicked=true}}},
+    error:message=>{throw Error(message)},setTimeout(){},
+    api:async url=>{
+      const other=new URLSearchParams(url.split('?')[1]);
+      for(const field of ['from','to','subnet','identity','scope'])assert.equal(other.get(field),query.get(field));
+      assert.equal(other.get('source'),'proxy');assert.equal(other.get('action'),'BLOCKED');assert(!other.has('protocol'));
+      return {...snapshot,totals:{...snapshot.totals,records:123}};
+    }
+  });
+  for(const format of ['csv','xls','pdf']){
+    clicked=false;
+    await context.downloadReport(format);
+    assert(clicked);assert.equal(nodes['#export-status'].textContent,'');
+    if(format==='csv'){
+      const csv=await blob.text();
+      assert(csv.includes(context.t('firewall'))&&csv.includes(context.t('proxy'))&&csv.includes('123'));
+    }else if(format==='pdf')assert(Number((await blob.text()).match(/\/Count (\d+)/)[1])>=2);
+    else assert(blob.size>512);
+  }
+  assert.equal(query.get('protocol'),'UDP');
+}
+testCombinedExport().catch(error=>{console.error(error);process.exitCode=1});

@@ -1,10 +1,10 @@
 # CSA Traffic — Cisco Secure Access Traffic Dashboard
 
-[![Download latest release ZIP](https://img.shields.io/badge/Download-latest%20release%20ZIP-2ec4a6?style=for-the-badge&logo=github)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.14/csa-traffic-v0.14.zip)
+[![Download latest release ZIP](https://img.shields.io/badge/Download-latest%20release%20ZIP-2ec4a6?style=for-the-badge&logo=github)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.15/csa-traffic-v0.15.zip)
 
-**[Download ZIP (v0.14)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.14/csa-traffic-v0.14.zip)** · [Latest release and installation notes](https://github.com/jitesar/Cisco-Secure-Access/releases/latest)
+**[Download ZIP (v0.15)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.15/csa-traffic-v0.15.zip)** · [Latest release and installation notes](https://github.com/jitesar/Cisco-Secure-Access/releases/latest)
 
-Local application, version 0.14, for analyzing traffic volumes from Cisco Secure Access logs exported to Amazon S3. Filter by subnet, IP range, address list or identity, select a time period within the last 30 days, and view upload/download totals and an hourly chart.
+Local application, version 0.15, for analyzing traffic volumes from Cisco Secure Access logs exported to Amazon S3. Filter by subnet, IP range, address list or identity, select a time period within the last 30 days, and view upload/download totals and an hourly chart.
 
 ![CSA Traffic dashboard showing Cloud Firewall traffic, a saved IP range filter, report exports and an hourly chart](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.11/csa-traffic-firewall-dashboard.png)
 
@@ -12,7 +12,7 @@ The application runs on your computer and reads your S3 logs. It requires Python
 
 ## Quick start
 
-1. Download the **[v0.14 application ZIP](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.14/csa-traffic-v0.14.zip)**, extract it, and open the folder containing `app.py`. Alternatively, clone the repository:
+1. Download the **[v0.15 application ZIP](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.15/csa-traffic-v0.15.zip)**, extract it, and open the folder containing `app.py`. Alternatively, clone the repository:
 
    ```sh
    git clone https://github.com/jitesar/Cisco-Secure-Access.git
@@ -95,11 +95,11 @@ Firewall and proxy totals are **kept separate** because they measure different l
 
 Each record is assigned to the half-open interval `[from, to)` and an hourly bucket using its log timestamp. Bytes from a long-running session are not distributed across the duration of that session, so the chart does not necessarily represent instantaneous link utilization.
 
-Choose the display time zone in **S3 settings → Date and time display**. It applies to interval inputs, history, charts, synchronization times, transfer details and all report exports. Changing zones preserves the selected absolute interval; internal filters remain UTC. Czech uses day–month–year dates and a 24-hour clock in every zone. In English, date order and 12/24-hour conventions follow the territory associated with the IANA zone (for example Czech formatting for Prague and US formatting for New York). UTC and unmapped zones use international British 24-hour formatting. UTC offsets distinguish repeated hours in displayed records. Nonexistent or ambiguous interval boundaries during daylight-saving transitions are rejected; choose a boundary outside that hour. The choice persists in this browser and is included in encrypted configuration backups.
+Choose the display time zone in **S3 settings → Date and time display**. It applies to interval inputs, history, charts, synchronization times, transfer details and all report exports. Changing zones preserves the selected absolute interval; internal filters remain UTC. Czech uses day–month–year dates and a 24-hour clock in every zone. In English, date order and 12/24-hour conventions follow the territory associated with the IANA zone (for example Czech formatting for Prague and US formatting for New York). UTC and unmapped zones use international British 24-hour formatting. Chart labels follow the interface language (Czech or British English) and use the selected time zone and a 24-hour clock. UTC offsets distinguish repeated hours in displayed records. Nonexistent or ambiguous interval boundaries during daylight-saving transitions are rejected; choose a boundary outside that hour. The choice persists in this browser and is included in encrypted configuration backups.
 
 ## Export reports
 
-Use **Export report** above the summary cards to download the currently displayed report as **CSV**, **Excel (.xls)** or **PDF**. Exports use the displayed snapshot and its applied filters, even if you have edited the form without selecting **Show traffic**. Downloads are temporarily disabled while a new report is loading. Reports with no matching records can also be exported.
+Use **Export report** above the summary cards to download the currently displayed report as **CSV**, **Excel (.xls)** or **PDF**. Exports use the displayed snapshot and its applied filters, even if you have edited the form without selecting **Show traffic**. Downloads are temporarily disabled while a new report is loading. Reports with no matching records can also be exported. Enable **Complete report (Cloud Firewall + Web Proxy)** to include both sources in one file. Each section shows its applied filters and totals. The PDF includes clickable contents, links back to the contents, and cards for traffic volume and firewall traffic types.
 
 All three formats include:
 
@@ -145,7 +145,7 @@ Expand **How traffic was classified** to see record counts and combined sent/rec
 
 In **S3 settings → Access policy**, enter the Cisco API key and secret once and select **Load and apply entire policy**. Use a key with `policies.rules:read` and, when Cisco omits the organization ID, `deployments.roamingcomputersOrgInfo:read`. The app stores the credentials in a connection-specific private file beside its configuration (owner read/write on macOS and Linux). It refreshes the policy before each log sync and reuses the last successful snapshot if a refresh fails. The encrypted S3 configuration backup does not include this Cisco API key.
 
-Reports and transfer details use the current policy to match firewall Rule IDs when Private Flow is missing, starting at the rule version's modification timestamp (creation timestamp if modification time is absent). Manual mappings can cover other periods. **Look up rules in Cisco API** still supports individual lookups. See [Cisco Get Rule](https://developer.cisco.com/docs/cloud-security/get-rule/).
+Reports and transfer details use the current policy to match firewall Rule IDs whenever Private Flow is missing, including records predating the rule’s latest change. This assumes a given Rule ID has the same access type throughout the selected history. Date-limited manual mappings apply when the current ACL provides no type for the Rule ID. **Look up rules in Cisco API** still supports individual lookups. See [Cisco Get Rule](https://developer.cisco.com/docs/cloud-security/get-rule/).
 
 After verifying a rule in Cisco Secure Access, open **S3 settings → Access policy**. Expand **Manual mappings for specific periods** and enter the Rule ID, type and optional start/end dates (inclusive UTC calendar days). Rows for one ID must have disjoint validity periods. Save to reclassify cached records at query time. Confirmed Private Flow values take precedence. Mapped transfers carry a “by rule” label, and exported reports include the breakdown. Rule mappings are stored in the local SQLite database for that connection.
 

@@ -1226,7 +1226,7 @@ def lookup_policy_rules(data):
             listed=catalog[rule_id] if whole else {}
             if org and listed.get('organizationId') is not None and str(listed['organizationId'])!=org.group(1):
                 raise ValueError('policyOrg')
-            if whole and policy_scope(listed) and (listed.get('modifiedAt') or listed.get('createdAt')):
+            if whole and policy_scope(listed):
                 response=listed
             else:
                 response=policy_request('GET','/policies/v2/rules/'+rule_id,auth)
@@ -1297,8 +1297,8 @@ def refresh_access_policy(data):
     for rule in result['rules']:
         if rule.get('error'):
             raise ValueError(rule['error'])
-        if rule['scope'] and rule['modified']:
-            policy[rule['id']]=[timestamp(rule['modified']),rule['scope']]
+        if rule['scope']:
+            policy[rule['id']]=rule['scope']
     snapshot=json.dumps(policy,sort_keys=True)
     with connect(settings['database']) as db:
         db.execute('BEGIN IMMEDIATE')
@@ -1350,6 +1350,8 @@ def scope_expression(db, source):
     rules = rule_mappings(db) if source=='firewall' else []
     snapshot=db.execute("SELECT value FROM metadata WHERE key='accessPolicy'").fetchone() if source=='firewall' else None
     policy=json.loads(snapshot[0]) if snapshot else {}
+    # Older snapshots stored [modification timestamp, scope] for each Rule ID.
+    policy={key:(value[1] if isinstance(value,list) else value) for key,value in policy.items()}
     if not rules and not policy:
         return 'e.scope'
     by_id = {}
@@ -1359,8 +1361,8 @@ def scope_expression(db, source):
         by_id.setdefault(rule['id'],[]).append((start,end,rule['scope']))
     def mapped(rule_id,ts):
         current=policy.get(str(rule_id))
-        if current and ts>=current[0]:
-            return current[1]
+        if current in ('private','internet'):
+            return current
         for start,end,scope in by_id.get(str(rule_id),()):
             if start<=ts<end:
                 return scope
@@ -1378,6 +1380,8 @@ def connection_filters(params):
             continue
         fields=('requestmethod',) if key=='protocol' and params.get('source')=='proxy' else (key,)
         candidates=[value]
+        if key=='action' and value=='blocked' and params.get('source')=='firewall' and params.get('equivalentBlock')=='1':
+            candidates=['deny','block']
         if key=='protocol' and params.get('source')!='proxy':
             number={'tcp':'6','udp':'17','icmp':'1','icmpv6':'58'}.get(value.split()[0])
             if number:
@@ -1596,7 +1600,7 @@ def report(params, database=None, progress=None):
                         break
                     remaining += seconds * sum(t for t,_ in observations) / sum(w for _,w in observations)
                 progress(completed,len(buckets),remaining)
-    return {'retentionAsOf':as_of[0] if as_of else None,'retention':window,'retentionPending':bool(retention_pending),'classification':breakdown if source=='firewall' else None,'totals': totals, 'series': list(buckets.values()), 'sourceCount':len(top), 'top': sorted(top.values(), key=lambda x: x['sent']+x['received'], reverse=True)[:top_limit], 'identities': sorted(options), 'coverage': bounds, 'lastSync': last[0] if last else None, 'subnet': subnet or None, 'revision': revision[0] if revision else '0'}
+    return {'storage':disk_capacity(Path(database or DB)),'retentionAsOf':as_of[0] if as_of else None,'retention':window,'retentionPending':bool(retention_pending),'classification':breakdown if source=='firewall' else None,'totals': totals, 'series': list(buckets.values()), 'sourceCount':len(top), 'top': sorted(top.values(), key=lambda x: x['sent']+x['received'], reverse=True)[:top_limit], 'identities': sorted(options), 'coverage': bounds, 'lastSync': last[0] if last else None, 'subnet': subnet or None, 'revision': revision[0] if revision else '0'}
 
 
 def transfer_revision(row):

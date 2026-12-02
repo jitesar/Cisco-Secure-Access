@@ -22,6 +22,15 @@ assert.equal(context.zonedFormatter({hour:'numeric'},'America/New_York').resolve
 assert.equal(context.zonedFormatter({hour:'numeric'},'Europe/Prague').resolvedOptions().hour12,false);
 const us=context.displayTimestamp('2026-10-23T20:00:00Z','America/New_York');assert.match(us,/10\/23\/2026/);assert.match(us,/PM/);assert.match(us,/GMT-04:00/);
 const before=context.displayTimestamp('2026-11-01T05:30:00Z','America/New_York'),after=context.displayTimestamp('2026-11-01T06:30:00Z','America/New_York');assert.notEqual(before,after);assert.match(before,/GMT-04:00/);assert.match(after,/GMT-05:00/);
+const chartInstant=Date.parse('2026-10-23T22:30:00Z');
+for(const [lang,month] of [['cs','10'],['en','Oct']]){
+  context.language=lang;
+  const formatter=context.chartDateFormatter('Europe/Prague',true);
+  const parts=Object.fromEntries(formatter.formatToParts(chartInstant).map(p=>[p.type,p.value]));
+  assert.equal(parts.day,'24');assert.equal(parts.month,month);
+  assert.equal(parts.hour,'00');assert.equal(parts.minute,'30');
+  assert.match(parts.timeZoneName,/GMT\+2/);
+}
 for(const zone of Intl.supportedValuesOf('timeZone'))assert.doesNotThrow(()=>context.displayTimestamp('2026-10-23T12:00:00Z',zone));
 assert(context.validTimeZone('UTC'));assert(!context.validTimeZone('bad/time-zone'));
 // Settings changes preserve the input instants and never replace them with a new preset.

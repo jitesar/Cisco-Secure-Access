@@ -92,6 +92,9 @@ function windowSelection(){
   const trackedIdentities=[...new Set($('#watch-labels').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))].sort();
   return {fullHours,trackedHours,syncDays:Math.ceil(trackedHours/24),trackedIdentities,trackedIPs:$('#watch-ips').value.trim()};
 }
+function diskUsageText(disk){
+  return disk?t('diskUsage',{db:bytes(disk.database),free:bytes(disk.free),total:bytes(disk.total)}):t('diskUnknown');
+}
 async function refreshDisk(){
   const id=connection.cacheId;
   const node=$('#disk-capacity');
@@ -100,8 +103,7 @@ async function refreshDisk(){
   try{
     const settings=await api('/api/settings');
     if(connection.cacheId!==id||settings.cacheId!==id)return;
-    const disk=settings.storage;
-    node.textContent=disk?t('diskUsage',{db:bytes(disk.database),free:bytes(disk.free),total:bytes(disk.total)}):t('diskUnknown');
+    node.textContent=diskUsageText(settings.storage);
   }catch{node.textContent=t('diskUnknown')}
 }
 function updateWindowControls(){

@@ -26,6 +26,12 @@ function timeZoneLocale(zone=timeZone){
   return regional.language+'-'+territory;
 }
 function zonedFormatter(options={},zone=timeZone){return new Intl.DateTimeFormat(timeZoneLocale(zone),{timeZone:zone,...options,...(language==='cs'?{hourCycle:'h23'}:{})})}
+function chartDateFormatter(zone=timeZone,withOffset=false){
+  const options={timeZone:zone,day:'numeric',month:language==='cs'?'numeric':'short',
+    hour:'2-digit',minute:'2-digit',hourCycle:'h23'};
+  if(withOffset)options.timeZoneName='shortOffset';
+  return new Intl.DateTimeFormat(language==='cs'?'cs-CZ':'en-GB',options);
+}
 function displayTimestamp(value,zone=timeZone){return zonedFormatter({year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'longOffset'},zone).format(new Date(value))}
 function wallValue(date,zone=timeZone){
   const parts=new Intl.DateTimeFormat('en-CA-u-nu-latn',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(date);

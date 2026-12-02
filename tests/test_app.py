@@ -905,11 +905,20 @@ class SettingsTests(unittest.TestCase):
         data={'cacheId':connection['cacheId'],'clientId':'sample','clientSecret':'dummy'}
         instant='2026-10-22T12:00:00Z'
         rows=[{'ruleId':i,'ruleAccess':kind,'modifiedAt':instant} for i,kind in [(1,'private'),(2,'internet')]]
+        rows[0]['modifiedAt']='2026-11-13T13:24:22Z'
+        del rows[1]['modifiedAt']
         with app.connect() as db:
             for i in (1,2):
                 db.execute('INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?)',
                            ('f',i,'firewall',app.timestamp(instant),'192.0.2.1','[]',10,1,'unknown'))
                 db.execute('INSERT INTO event_details VALUES (?,?,?)',('f',i,json.dumps({'fields':{'ruleid':str(i)}})))
+            # Existing caches must work immediately, before the next API refresh.
+            db.execute("INSERT INTO metadata VALUES ('accessPolicy',?)",
+                       (json.dumps({'1':[app.timestamp(rows[0]['modifiedAt']),'private']}),))
+        query={'from':instant,'to':'2026-10-22T13:00:00Z','scope':'private','ip':'192.0.2.1'}
+        with patch.object(app,'utc_now',return_value=dt.datetime(2026,10,22,13,tzinfo=app.UTC)):
+            item,=app.transfers(query)['items']
+            self.assertEqual((item['scope'],item['mapped']),('private',True))
         responses=[{'access_token':'example'},{'result':rows}]
         with patch.object(app,'policy_request',side_effect=responses*2) as request:
             initial=app.refresh_access_policy(data)
