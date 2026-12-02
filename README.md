@@ -10,7 +10,15 @@ Local application, version 0.17, for analyzing traffic volumes from Cisco Secure
 
 ![Traffic totals, hourly volume and the top source IP addresses](docs/screenshots/traffic-overview.png)
 
-The application runs on your computer and reads your S3 logs. It requires Python 3.10+ and curl 7.75+ with `--aws-sigv4` support. There are no third-party Python or JavaScript dependencies. A current browser with Web Crypto support is required for encrypted configuration backups.
+## System requirements
+
+| Component | Requirement |
+| --- | --- |
+| Operating system | macOS, Windows or Linux. |
+| Python | Python 3.10 or later with the standard `sqlite3` module. The launcher uses `python3` on macOS and `python` on Windows. The application uses the Python standard library and runs directly from the extracted ZIP. |
+| S3 synchronization | curl 7.75 or later with `--aws-sigv4` support, network access to Amazon S3, and credentials that can list the configured prefix and read its log files. |
+| Browser | A current web browser to open the local dashboard. Encrypted configuration backups require Web Crypto support. The ZIP includes the dashboard’s JavaScript. |
+| Storage | A writable directory for the local SQLite database. Space needs depend on log volume and retention settings. You can select a directory on an external drive in the application settings. |
 
 ## Quick start
 
