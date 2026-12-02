@@ -46,6 +46,10 @@ If you keep the same S3 path and region, leave both key fields blank to reuse th
 - Select Internet, Private Access or unclassified firewall traffic, based on the `Private Flow` field. When Private Flow is empty, an optional Rule ID mapping can supply the traffic type. Otherwise the record stays unclassified. Web proxy provides a separate Internet traffic view.
 - Use a preset or a custom From–To interval within the last 30 days, ending no later than the current time. The GUI accepts minute-level boundaries.
 
+![Web Proxy dashboard with source IP filters, saved filters and sync coverage](docs/screenshots/dashboard-filters.png)
+
+![Traffic totals, hourly volume and the top source IP addresses](docs/screenshots/traffic-overview.png)
+
 ### IP filter examples
 
 | Input | Matches |
@@ -82,6 +86,8 @@ Sorting uses the fields currently available in the local cache and does not down
 
 If the cache changes during browsing, refresh the main report before reopening the transfers. This prevents combining pages from different cache versions. Source-file paths and customer S3 prefixes are not included in detail responses. Fields longer than 16,384 characters are explicitly marked as truncated. Detailed fields, including URLs and identities, are stored in the local cache and should be treated as private report data.
 
+![Individual Web Proxy transfers with the HTTP method filter open](docs/screenshots/transfer-details.png)
+
 ### Measurement details
 
 Firewall and proxy totals are **kept separate** because they measure different layers and may represent the same traffic.
@@ -97,7 +103,7 @@ Each record is assigned to the half-open interval `[from, to)` and an hourly buc
 
 Choose the display time zone in **S3 settings → Date and time display**. It applies to interval inputs, history, charts, synchronization times, transfer details and all report exports. Changing zones preserves the selected absolute interval; internal filters remain UTC. Czech uses day–month–year dates and a 24-hour clock in every zone. In English, date order and 12/24-hour conventions follow the territory associated with the IANA zone (for example Czech formatting for Prague and US formatting for New York). UTC and unmapped zones use international British 24-hour formatting. Chart labels follow the interface language (Czech or British English) and use the selected time zone and a 24-hour clock. UTC offsets distinguish repeated hours in displayed records. Nonexistent or ambiguous interval boundaries during daylight-saving transitions are rejected; choose a boundary outside that hour. The choice persists in this browser and is included in encrypted configuration backups.
 
-## Export reports
+## Reporting
 
 Use **Export report** above the summary cards to download the currently displayed report as **CSV**, **Excel (.xls)** or **PDF**. Exports use the displayed snapshot and its applied filters, even if you have edited the form without selecting **Show traffic**. Downloads are temporarily disabled while a new report is loading. Reports with no matching records can also be exported. Enable **Complete report (Cloud Firewall + Web Proxy)** to include both sources in one file. Each section shows its applied filters and totals. The PDF includes clickable contents, links back to the contents, and cards for traffic volume and firewall traffic types.
 
@@ -115,6 +121,14 @@ All three formats include:
 **PDF** downloads directly as a paginated A4 report, including the hourly chart and tables. Pages are rendered as images to preserve Czech characters and consistent layout across PDF viewers; text is not searchable or selectable. The chart and all table timestamps use the selected display time zone, which is identified in report metadata. Tables include exact byte values; the displayed average rate is rounded to two decimal places.
 
 Exports follow the current GUI language. They contain report data such as IP addresses and identities, but do not include S3 credentials or connection configuration. Report generation runs locally in the browser, without uploading data to an external service.
+
+![PDF table of contents for Cloud Firewall and Web Proxy](docs/screenshots/report-contents.png)
+
+![Cloud Firewall report filters, traffic summary and measurement notes](docs/screenshots/report-summary.png)
+
+![Firewall traffic types and record counts by classification method](docs/screenshots/report-classification.png)
+
+![Hourly received, sent and combined traffic charts above the top source IP table](docs/screenshots/report-charts.png)
 
 ## History, import and limitations
 
