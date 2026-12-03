@@ -112,3 +112,10 @@ fieldset{border:0;padding:0;margin:0;min-width:0}#filtercontrols{width:100%}fiel
   .report-toggle-track::before { background:ButtonText; forced-color-adjust:none; }
 }
 .report-exports small{display:block}
+
+#poc-dialog{width:min(660px,calc(100% - 32px));max-height:85vh;overflow:auto;background:#111d2c;color:var(--ink);border:1px solid #395269;border-radius:16px;padding:24px}
+#poc-dialog::backdrop{background:#07101bd9}
+#poc-dialog .panelheading{margin-bottom:18px}
+#poc-custom:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:12px}
+#poc-subjects{padding-left:20px;line-height:1.55;overflow-wrap:anywhere}
+#poc-range,#poc-impact{color:#afc2d4}

@@ -1,10 +1,10 @@
 # CSA Traffic — Cisco Secure Access Traffic Dashboard
 
-[![Download latest release ZIP](https://img.shields.io/badge/Download-latest%20release%20ZIP-2ec4a6?style=for-the-badge&logo=github)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.17/csa-traffic-v0.17.zip)
+[![Download latest release ZIP](https://img.shields.io/badge/Download-latest%20release%20ZIP-2ec4a6?style=for-the-badge&logo=github)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.18/csa-traffic-v0.18.zip)
 
-**[Download ZIP (v0.17)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.17/csa-traffic-v0.17.zip)** · [Latest release and installation notes](https://github.com/jitesar/Cisco-Secure-Access/releases/latest)
+**[Download ZIP (v0.18)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.18/csa-traffic-v0.18.zip)** · [Latest release and installation notes](https://github.com/jitesar/Cisco-Secure-Access/releases/latest)
 
-Local application, version 0.17, for analyzing traffic volumes from Cisco Secure Access logs exported to Amazon S3. Filter by subnet, IP range, address list or identity, select a time period within the last 30 days, and view upload/download totals and an hourly chart.
+Local application, version 0.18, for analyzing traffic volumes from Cisco Secure Access logs exported to Amazon S3. Filter by subnet, IP range, address list or identity, select a time period within the last 30 days, and view upload/download totals and an hourly chart.
 
 ![Web Proxy dashboard with source IP filters, saved filters and sync coverage](docs/screenshots/dashboard-filters.png)
 
@@ -22,7 +22,7 @@ Local application, version 0.17, for analyzing traffic volumes from Cisco Secure
 
 ## Quick start
 
-1. Download the **[v0.17 application ZIP](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.17/csa-traffic-v0.17.zip)**, extract it, and open the folder containing `app.py`. Alternatively, clone the repository:
+1. Download the **[v0.18 application ZIP](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.18/csa-traffic-v0.18.zip)**, extract it, and open the folder containing `app.py`. Alternatively, clone the repository:
 
    ```sh
    git clone https://github.com/jitesar/Cisco-Secure-Access.git
@@ -110,6 +110,10 @@ Each record is assigned to the half-open interval `[from, to)` and an hourly buc
 Choose the display time zone in **S3 settings → Date and time display**. It applies to interval inputs, history, charts, synchronization times, transfer details and all report exports. Changing zones preserves the selected absolute interval; internal filters remain UTC. Czech uses day–month–year dates and a 24-hour clock in every zone. In English, date order and 12/24-hour conventions follow the territory associated with the IANA zone (for example Czech formatting for Prague and US formatting for New York). UTC and unmapped zones use international British 24-hour formatting. Chart labels follow the interface language (Czech or British English) and use the selected time zone and a 24-hour clock. UTC offsets distinguish repeated hours in displayed records. Nonexistent or ambiguous interval boundaries during daylight-saving transitions are rejected; choose a boundary outside that hour. The choice persists in this browser and is included in encrypted configuration backups.
 
 ## Reporting
+
+**PoC Report** exports one PDF per named subject and a shared Excel (.xls) workbook in a single ZIP. Define subjects under **S3 settings → Synchronization and local data**, entering one line per subject, for example `Lab = 192.0.2.0/25, 198.51.100.10`. These source addresses also participate in extended retention.
+
+Choose a preset ending at the last synchronization or enter a custom interval. The dialog shows whether detailed history covers all sources or only watched subjects. When a backfill is needed, it explains the retention and disk impact before you start synchronization. The workbook shows both measurements per subject and source IP. Its deciding volume is the larger of the firewall and proxy totals for each subject.
 
 Use **Export report** above the summary cards to download the currently displayed report as **CSV**, **Excel (.xls)** or **PDF**. Exports use the displayed snapshot and its applied filters, even if you have edited the form without selecting **Show traffic**. Downloads are temporarily disabled while a new report is loading. Reports with no matching records can also be exported. Enable **Complete report (Cloud Firewall + Web Proxy)** to include both sources in one file. Each section shows its applied filters and totals. The PDF includes clickable contents, links back to the contents, and cards for traffic volume and firewall traffic types.
 

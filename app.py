@@ -132,10 +132,30 @@ def retention_settings(data):
     labels = sorted({x.strip() for x in labels if x.strip()})
     ips = ips.strip()
     parse_ip_filter(ips)
+    subjects = data.get('subjects', [])
+    if not isinstance(subjects, list) or len(subjects)>100:
+        raise ValueError('invalidSubjects')
+    names = set()
+    clean = []
+    tokens = set(re.split(r'[,;\s]+', ips))
+    for item in subjects:
+        if not isinstance(item,dict) or not all(isinstance(item.get(k),str) for k in ('name','ips')):
+            raise ValueError('invalidSubjects')
+        name, ranges = item['name'].strip(), item['ips'].strip()
+        if (not name or len(name)>80 or '=' in name or not name.isprintable() or '\n' in ranges
+                or name.casefold() in names or not parse_ip_filter(ranges)):
+            raise ValueError('invalidSubjects')
+        names.add(name.casefold())
+        clean.append({'name':name,'ips':ranges})
+        for token in re.split(r'[,;\s]+', re.sub(r'\s*([-–—])\s*',r'\1',ranges)):
+            if token not in tokens:
+                ips = ','.join(filter(None,(ips,token)))
+                tokens.add(token)
+    parse_ip_filter(ips)
     if extended > full and not (labels or ips):
         raise ValueError('missingWatch')
     return {'syncDays':(extended+23)//24,'fullHours':full,'trackedHours':extended,
-            'trackedIdentities':labels,'trackedIPs':ips}
+            'trackedIdentities':labels,'trackedIPs':ips, **({'subjects':clean} if clean else {})}
 
 
 def disk_capacity(path):
@@ -670,9 +690,9 @@ class S3:
                 raise RuntimeError('S3 nevrátilo pokračovací token')
 
 
-def ingest():
+def ingest(repair_details=False):
     with RUNTIME_LOCK:
-        ingest_unlocked()
+        ingest_unlocked(repair_details)
 
 
 @contextmanager
@@ -744,7 +764,7 @@ class Retention:
         self.full = now.timestamp()-3600*config.get('fullHours',self.hours)
         self.labels = set(config.get('trackedIdentities',[]))
         self.ranges = parse_ip_filter(config.get('trackedIPs',''))
-        self.signature = hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
+        self.signature = hashlib.sha256(json.dumps({k:v for k,v in config.items() if k!='subjects'},sort_keys=True).encode()).hexdigest()
 
     def watched(self, ip, labels):
         return bool(self.labels.intersection(labels) or (self.ranges and matches_ip(ip,self.ranges)))
@@ -846,12 +866,12 @@ def update_sync_window(data, prune=False):
         if not prune:
             with CONFIG_PATH.open(encoding='utf-8') as handle:
                 config = json.load(handle)
-            for key in ('fullHours','trackedHours','trackedIdentities','trackedIPs'):
+            for key in ('fullHours','trackedHours','trackedIdentities','trackedIPs','subjects'):
                 config.pop(key,None)
             config.update(window)
             write_private_json(CONFIG_PATH, config)
             with LOCK:
-                for key in ('fullHours','trackedHours','trackedIdentities','trackedIPs'):
+                for key in ('fullHours','trackedHours','trackedIdentities','trackedIPs','subjects'):
                     ACTIVE_SETTINGS.pop(key,None)
                 ACTIVE_SETTINGS.update(window)
             return window
@@ -880,7 +900,7 @@ def update_sync_window(data, prune=False):
         return prune_cache(cutoff)
 
 
-def ingest_unlocked():
+def ingest_unlocked(repair_details=False):
     started = time.perf_counter()
     with LOCK:
         STATE.update(running=True,error=None,**sync_progress('listing'))
@@ -923,6 +943,9 @@ def ingest_unlocked():
                 with db:
                     db.execute("DELETE FROM metadata WHERE key='retentionTrim'")
             known = {row['key']:row['etag'] for row in db.execute('SELECT key,etag FROM files LEFT JOIN omitted_history h ON h.file=key LEFT JOIN omission_policy p ON p.file=key WHERE newest IS NULL OR newest < ? OR policy=?', (cutoff_ts,policy.signature))}
+            if repair_details:
+                for key, in db.execute('SELECT key FROM files EXCEPT SELECT key FROM detailed_files'):
+                    known.pop(key,None)
         # A private temporary directory holds at most four compressed files. Only
         # one file is parsed in memory, and only this thread writes SQLite.
         with tempfile.TemporaryDirectory(prefix='csa-import-',dir=DB.parent) as temporary, sync_workers() as executor:
@@ -1015,7 +1038,7 @@ def ingest_unlocked():
             STATE.update(running=False,stopping=False,durationSeconds=round(time.perf_counter()-started,2))
 
 
-def start_sync():
+def start_sync(repair_details=False):
     if not RUNTIME_LOCK.acquire(blocking=False):
         return
     try:
@@ -1025,9 +1048,91 @@ def start_sync():
             if not ACTIVE_SETTINGS:
                 raise ValueError('setupRequired')
             STATE.update(running=True,error=None,**sync_progress('listing'))
-        threading.Thread(target=ingest, daemon=True).start()
+        threading.Thread(target=ingest, args=(repair_details,), daemon=True).start()
+        return True
     finally:
         RUNTIME_LOCK.release()
+
+
+def poc_report(params, settings, include_data):
+    """Use one SQLite snapshot for the retention manifest and every report in the ZIP."""
+    subjects = settings.get('subjects',[])
+    now = utc_now()
+    with connect(settings['database']) as db:
+        db.execute('BEGIN')
+        meta = dict(db.execute("SELECT key,value FROM metadata WHERE key IN ('retentionSync','retentionAsOf','cacheRevision')"))
+        as_of = dt.datetime.fromisoformat(meta['retentionAsOf']) if meta.get('retentionAsOf') else now
+        policy = Retention(settings,as_of)
+        if 'hours' in params:
+            hours = int(params['hours'])
+            if hours not in (1,24,72,168,336,504,720):
+                raise ValueError('rangeError')
+            end = as_of
+            start = end-dt.timedelta(hours=hours)
+        else:
+            start,end = [dt.datetime.fromisoformat(params[k]) for k in ('from','to')]
+            if not start.tzinfo or not end.tzinfo or end>now or not dt.timedelta(0)<end-start<=dt.timedelta(days=30):
+                raise ValueError('rangeError')
+        needed = (now-start).total_seconds()/3600 if 'hours' not in params else hours
+        extend = next((h for h in (1,24,72,168,336,504,720) if h>=needed),None)
+        ready = meta.get('retentionSync')==policy.signature and end<=as_of and start.timestamp()>=policy.cutoff
+        if ready:
+            legacy = db.execute("""SELECT 1 FROM files f WHERE NOT EXISTS
+                (SELECT 1 FROM detailed_files d WHERE d.key=f.key) AND EXISTS
+                (SELECT 1 FROM events e WHERE e.file=f.key AND e.ts>=? AND e.ts<?) LIMIT 1""",
+                (start.timestamp(),end.timestamp())).fetchone()
+            ready = not legacy
+        stamp = hashlib.sha256(json.dumps([cache_id(settings),subjects,policy.signature,meta,start.isoformat(),end.isoformat()],
+                                           sort_keys=True).encode()).hexdigest()
+        result = dict(ready=bool(subjects and ready),subjects=subjects,full=start.timestamp()>=policy.full,
+                      start=start.isoformat(),end=end.isoformat(),asOf=meta.get('retentionAsOf'),
+                      extend=extend,trackedHours=policy.hours,stamp=stamp)
+        if not include_data:
+            return result
+        if not result['ready'] or params.get('stamp')!=stamp:
+            raise ValueError('pocChanged')
+        # Enumerate observed IPs, not entire IPv4 or IPv6 networks.
+        addresses = set()
+        for source in ('firewall','proxy'):
+            ip = ''
+            while True:
+                ip = db.execute('SELECT min(ip) FROM events WHERE source=? AND ip>?',(source,ip)).fetchone()[0]
+                if not ip:
+                    break
+                addresses.add(ip)
+        reports = []
+        assigned = set()
+        for subject in subjects:
+            ranges = parse_ip_filter(subject['ips'])
+            selected = {ip for ip in addresses if matches_ip(ip,ranges)}
+            for token in re.split(r'[,;\s]+',subject['ips']):
+                try:
+                    selected.add(str(ipaddress.ip_address(token)))
+                except ValueError:
+                    pass
+            if assigned & selected:
+                raise ValueError('pocOverlap')
+            assigned.update(selected)
+            ips,series = {},{}
+            for ip in sorted(selected):
+                by_source = {}
+                for source in ('firewall','proxy'):
+                    rows = db.execute("""SELECT CAST(ts/3600 AS INTEGER)*3600,count(*),
+                        sum(coalesce(received,0)),sum(coalesce(sent,0)),sum(received IS NULL OR sent IS NULL)
+                        FROM events WHERE source=? AND ip=? AND ts>=? AND ts<? GROUP BY 1""",
+                        (source,ip,start.timestamp(),end.timestamp()))
+                    for hour,*values in rows:
+                        totals = by_source.setdefault(source,[0]*4)
+                        hourly = series.setdefault(hour,{}).setdefault(source,[0,0])
+                        for i,value in enumerate(values):
+                            totals[i] += value
+                        hourly[0] += values[1]
+                        hourly[1] += values[2]
+                if by_source or ip in re.split(r'[,;\s]+',subject['ips']):
+                    ips[ip] = by_source
+            reports.append(dict(**subject,addresses=ips,series=series))
+        result['reports'] = reports
+        return result
 
 
 def report_selection(params):
@@ -1820,6 +1925,18 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, dict(STATE))
             if url.path == '/api/settings':
                 return self.send(200, public_settings())
+            if url.path in ('/api/poc/coverage','/api/poc/data'):
+                with LOCK:
+                    settings = dict(ACTIVE_SETTINGS or {})
+                if not settings:
+                    raise ValueError('setupRequired')
+                params = dict(urllib.parse.parse_qsl(url.query))
+                if url.path.endswith('/data'):
+                    with settings_runtime():
+                        result = poc_report(params,dict(ACTIVE_SETTINGS or {}),True)
+                else:
+                    result = poc_report(params,settings,False)
+                return self.send(200,result)
             if url.path in ['/api/rules','/api/unknown-rules','/api/history','/api/report','/api/transfers']:
                 params = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query, keep_blank_values=True).items()}
                 with LOCK:
@@ -1842,7 +1959,7 @@ class Handler(BaseHTTPRequestHandler):
                 if url.path == '/api/transfers' and 'event' in params and params.get('hydrate') == '1' and not data['available']:
                     data = hydrate_transfer(params, database)
                 return self.send(200, data)
-            files = {'/time.js': ('time.js', 'text/javascript; charset=utf-8'), '/filters.js': ('filters.js', 'text/javascript; charset=utf-8'), '/transfers.js': ('transfers.js', 'text/javascript; charset=utf-8'), '/exports.js': ('exports.js', 'text/javascript; charset=utf-8'), '/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'), '/settings.js': ('settings.js', 'text/javascript; charset=utf-8'), '/backup.js': ('backup.js', 'text/javascript; charset=utf-8'), '/i18n.js': ('i18n.js', 'text/javascript; charset=utf-8'), '/style.css': ('style.css', 'text/css; charset=utf-8')}
+            files = {'/poc.js': ('poc.js','text/javascript; charset=utf-8'), '/time.js': ('time.js', 'text/javascript; charset=utf-8'), '/filters.js': ('filters.js', 'text/javascript; charset=utf-8'), '/transfers.js': ('transfers.js', 'text/javascript; charset=utf-8'), '/exports.js': ('exports.js', 'text/javascript; charset=utf-8'), '/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'), '/settings.js': ('settings.js', 'text/javascript; charset=utf-8'), '/backup.js': ('backup.js', 'text/javascript; charset=utf-8'), '/i18n.js': ('i18n.js', 'text/javascript; charset=utf-8'), '/style.css': ('style.css', 'text/css; charset=utf-8')}
             if url.path not in files:
                 return self.send(404, {'error': 'Nenalezeno'})
             name, mime = files[url.path]
@@ -1886,8 +2003,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/sync/stop':
                 stop_sync()
                 return self.send(202, {'ok':True})
-            if self.path == '/api/sync':
-                start_sync()
+            if self.path in ('/api/sync','/api/poc/sync'):
+                if not start_sync(repair_details=self.path.endswith('/poc/sync')) and self.path=='/api/poc/sync':
+                    raise ValueError('settingsBusy')
                 return self.send(202, {'ok':True})
             self.send(404, {'error':'Nenalezeno'})
         except (ValueError, RuntimeError) as error:

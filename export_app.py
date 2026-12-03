@@ -8,7 +8,7 @@ ROOT=Path(__file__).resolve().parent
 EXPORT_FILES=(
     'app.py','README.md','.gitignore','config.example.json','credentials.example.json',
     'Start.command','start.cmd','export_app.py',
-    'static/time.js','static/filters.js','static/transfers.js','static/exports.js','static/backup.js','static/settings.js','static/index.html','static/app.js','static/i18n.js','static/style.css',
+    'static/poc.js','static/time.js','static/filters.js','static/transfers.js','static/exports.js','static/backup.js','static/settings.js','static/index.html','static/app.js','static/i18n.js','static/style.css',
     'tests/test_time.js','tests/test_filters.js','tests/test_exports.js','tests/test_backup.js','tests/test_app.py',
 )
 
@@ -30,5 +30,5 @@ def export(destination):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('--output',type=Path,default=ROOT.parent/'output'/'csa-traffic-v0.17.zip')
+    parser.add_argument('--output',type=Path,default=ROOT.parent/'output'/'csa-traffic-v0.18.zip')
     print(export(parser.parse_args().output))

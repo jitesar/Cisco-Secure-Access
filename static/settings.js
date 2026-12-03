@@ -62,7 +62,10 @@ function showSettings(){
     select.value=value;
   }
   $('#watch-labels').value=(connection.trackedIdentities||[]).join('\n');
-  $('#watch-ips').value=connection.trackedIPs||'';
+  const subjects=connection.subjects||[];
+  $('#watch-subjects').value=subjects.map(s=>s.name+' = '+s.ips).join('\n');
+  const named=new Set(subjects.flatMap(s=>pocTokens(s.ips)));
+  $('#watch-ips').value=named.size?pocTokens(connection.trackedIPs||'').filter(ip=>!named.has(ip)).join(', '):connection.trackedIPs||'';
   refreshDisk();
   $('#window-message').textContent='';
   updateWindowControls();
@@ -90,7 +93,16 @@ function windowSelection(){
   const fullHours=Number($('#full-hours').value);
   const trackedHours=Number($('#tracked-hours').value)||fullHours;
   const trackedIdentities=[...new Set($('#watch-labels').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))].sort();
-  return {fullHours,trackedHours,syncDays:Math.ceil(trackedHours/24),trackedIdentities,trackedIPs:$('#watch-ips').value.trim()};
+  const subjects=$('#watch-subjects').value.split(/\r?\n/).filter(s=>s.trim()).map(line=>{
+    const cut=line.indexOf('=');
+    return {name:cut<0?'':line.slice(0,cut).trim(),ips:line.slice(cut+1).trim()};
+  });
+  const raw=$('#watch-ips').value.trim();
+  const tokens=new Set([...pocTokens(raw),...subjects.flatMap(s=>pocTokens(s.ips))]);
+  const old=pocTokens(connection.trackedIPs||'');
+  const trackedIPs=old.every(ip=>tokens.has(ip))&&[...tokens].every(ip=>old.includes(ip))?
+    connection.trackedIPs||'':[...tokens].join(',');
+  return {fullHours,trackedHours,syncDays:Math.ceil(trackedHours/24),trackedIdentities,trackedIPs,...(subjects.length||connection.subjects?{subjects}:{})};
 }
 function diskUsageText(disk){
   return disk?t('diskUsage',{db:bytes(disk.database),free:bytes(disk.free),total:bytes(disk.total)}):t('diskUnknown');
@@ -112,7 +124,7 @@ function updateWindowControls(){
   for(const option of extended.options)option.disabled=Number(option.value)>0&&Number(option.value)<=full;
   if(Number(extended.value)<=full)extended.value='0';
   $('#watch-fields').hidden=extended.value==='0';
-  for(const id of ['#full-hours','#tracked-hours','#watch-labels','#watch-ips'])$(id).disabled=settingsBusy;
+  for(const id of ['#full-hours','#tracked-hours','#watch-labels','#watch-ips','#watch-subjects'])$(id).disabled=settingsBusy;
   $('#window-save').disabled=settingsBusy||!connection.configured;
   const window=windowSelection();
   $('#window-prune').disabled=settingsBusy||!connection.configured||Object.keys(window).some(key=>JSON.stringify(connection[key])!==JSON.stringify(window[key]));
@@ -166,6 +178,7 @@ async function changeWindow(prune){
       void refreshDisk();
       void load();
     }else{
+      delete connection.subjects;
       Object.assign(connection,result);
       if(current){current.retention=result;current.retentionPending=true;render()}
       message.textContent=t('windowSaved');

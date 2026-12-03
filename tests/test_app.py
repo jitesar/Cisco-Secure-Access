@@ -37,6 +37,39 @@ class TrafficTests(unittest.TestCase):
         writer.writerows(rows)
         return gzip.compress(out.getvalue().encode())
 
+    def test_poc_verified_window_and_named_selection(self):
+        settings = dict(database=app.DB, fullHours=24, trackedHours=720,
+                        trackedIPs='192.0.2.0/28,192.0.2.18')
+        now = app.utc_now()
+        policy = app.Retention(settings,now)
+        settings['subjects'] = [{'name':'Lab','ips':'192.0.2.0/28'},
+                                {'name':'Empty','ips':'192.0.2.18'}]
+        self.assertEqual(app.Retention(settings,now).signature,policy.signature)
+        month = {'hours':'720'}
+        self.assertFalse(app.poc_report(month,settings,False)['ready'])
+        with app.connect() as db:
+            db.executemany('INSERT INTO metadata VALUES (?,?)',
+                           [('retentionSync',policy.signature),('retentionAsOf',now.isoformat())])
+            db.execute("INSERT INTO files VALUES ('log','etag','date')")
+            db.execute("INSERT INTO events VALUES ('log',1,'proxy',?,'192.0.2.2','[]',20,100,'internet')",
+                       (now.timestamp()-48*3600,))
+        self.assertFalse(app.poc_report(month,settings,False)['ready'])  # legacy file awaits reimport
+        with app.connect() as db:
+            db.execute("INSERT INTO detailed_files VALUES ('log')")
+            db.execute("INSERT INTO event_details VALUES ('log',1,'{}')")
+        coverage = app.poc_report(month,settings,False)
+        self.assertTrue(coverage['ready'])
+        self.assertFalse(coverage['full'])
+        self.assertTrue(app.poc_report({'hours':'24'},settings,False)['full'])
+        data = app.poc_report(dict(month,stamp=coverage['stamp']),settings,True)['reports']
+        self.assertEqual(data[0]['addresses']['192.0.2.2']['proxy'],[1,100,20,0])
+        self.assertEqual(data[1]['addresses'],{'192.0.2.18':{}})
+        settings['subjects'][0]['name']='Changed'
+        with self.assertRaisesRegex(ValueError,'pocChanged'):
+            app.poc_report(dict(month,stamp=coverage['stamp']),settings,True)
+        settings['subjects'][0]['ips']='192.0.2.32/28'
+        self.assertFalse(app.poc_report(month,settings,False)['ready'])
+
     def test_report_eta_weights_partial_hours(self):
         updates=[]
         query={'from':'2026-10-22T12:30:00Z','to':'2026-10-22T15:15:00Z'}

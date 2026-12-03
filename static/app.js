@@ -338,4 +338,4 @@ function applyLanguage(next,persist=true){
 }
 for(const button of document.querySelectorAll('[data-lang]'))button.addEventListener('click',()=>applyLanguage(button.dataset.lang));
 window.addEventListener('storage',event=>{if(event.key==='csa-language')applyLanguage(event.newValue,false)});
-initializeConnectionFilters();initializeTransfers();initializeTimeZone();initializeSavedFilters();applyLanguage(language,false);preset(24);initializeConnection();setInterval(status,2500);
+initializePoc();initializeConnectionFilters();initializeTransfers();initializeTimeZone();initializeSavedFilters();applyLanguage(language,false);preset(24);initializeConnection();setInterval(status,2500);
