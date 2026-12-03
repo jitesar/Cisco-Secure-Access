@@ -115,7 +115,7 @@ Choose the display time zone in **S3 settings → Date and time display**. It ap
 
 Choose a preset ending at the last synchronization or enter a custom interval. The dialog shows whether detailed history covers all sources or only watched subjects. When a backfill is needed, it explains the retention and disk impact before you start synchronization. The workbook shows both measurements per subject and source IP. Its deciding volume is the larger of the firewall and proxy totals for each subject.
 
-The example below uses four sample subjects. The one-month interval includes extended history for their watched addresses.
+The example below uses four sample subjects. The one-month interval includes extended history for their watched addresses. [Download the sample PoC Report ZIP](https://github.com/jitesar/Cisco-Secure-Access/raw/refs/heads/main/docs/examples/poc-report-sample.zip) to open the Excel summary and individual PDFs for Branch office, Engineering lab, Monitoring and Test network.
 
 ![PoC Report dialog showing the one-month period, detail coverage and four named subjects](docs/screenshots/poc-dialog.png)
 
