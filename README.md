@@ -1,10 +1,10 @@
 # CSA Traffic — Cisco Secure Access Traffic Dashboard
 
-[![Download latest release ZIP](https://img.shields.io/badge/Download-latest%20release%20ZIP-2ec4a6?style=for-the-badge&logo=github)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.19/csa-traffic-v0.19.zip)
+[![Download latest release ZIP](https://img.shields.io/badge/Download-latest%20release%20ZIP-2ec4a6?style=for-the-badge&logo=github)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.20/csa-traffic-v0.20.zip)
 
-**[Download ZIP (v0.19)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.19/csa-traffic-v0.19.zip)** · [Latest release and installation notes](https://github.com/jitesar/Cisco-Secure-Access/releases/latest)
+**[Download ZIP (v0.20)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.20/csa-traffic-v0.20.zip)** · [Latest release and installation notes](https://github.com/jitesar/Cisco-Secure-Access/releases/latest)
 
-Local application, version 0.19, for analyzing traffic volumes from Cisco Secure Access logs exported to Amazon S3. Filter by subnet, IP range, address list or identity, select a time period within the last 30 days, and view upload/download totals and an hourly chart.
+Local application, version 0.20, for analyzing traffic volumes from Cisco Secure Access logs exported to Amazon S3. Filter by subnet, IP range, address list or identity, select a time period within the last 30 days, and view upload/download totals and an hourly chart.
 
 ![Web Proxy dashboard with source IP filters, saved filters and sync coverage](docs/screenshots/dashboard-filters.png)
 
@@ -22,7 +22,7 @@ Local application, version 0.19, for analyzing traffic volumes from Cisco Secure
 
 ## Quick start
 
-1. Download the **[v0.19 application ZIP](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.19/csa-traffic-v0.19.zip)**, extract it, and open the folder containing `app.py`. Alternatively, clone the repository:
+1. Download the **[v0.20 application ZIP](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.20/csa-traffic-v0.20.zip)**, extract it, and open the folder containing `app.py`. Alternatively, clone the repository:
 
    ```sh
    git clone https://github.com/jitesar/Cisco-Secure-Access.git
@@ -51,7 +51,7 @@ If you keep the same S3 path and region, leave both key fields blank to reuse th
 ## Reports and filters
 
 - Choose **Cloud Firewall** or **Web proxy** as the source.
-- Under **Filter by**, select **All sources**, enter an IP filter, choose an identity, or select a subject under **Named IP ranges**. Named ranges come from **S3 settings → Synchronization and local data**. Select **Show traffic** to apply the subject’s addresses to Cloud Firewall or Web proxy.
+- Under **Filter by**, select **All sources**, enter an IP filter, choose an identity, or choose **Named IP ranges** and check one or more subjects. Named ranges come from **S3 settings → Synchronization and local data**. Select **Show traffic** to apply the selected subjects’ addresses to Cloud Firewall or Web proxy.
 - View received and sent bytes, average throughput over the entire interval, an hourly chart, the 20 most active IP addresses, and CSV, XLS and PDF report exports.
 - Select Internet, Private Access or unclassified firewall traffic, based on the `Private Flow` field. When Private Flow is empty, an optional Rule ID mapping can supply the traffic type. Otherwise the record stays unclassified. Web proxy provides a separate Internet traffic view.
 - Use a preset or a custom From–To interval within the last 30 days, ending no later than the current time. The GUI accepts minute-level boundaries.

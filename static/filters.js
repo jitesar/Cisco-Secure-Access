@@ -63,27 +63,38 @@ function persistSavedFilters(next,selected){
 }
 function updateSourceFilterFields(){
   const mode=$('#mode').value;
-  const named=mode.startsWith('subject:');
+  const named=mode==='subjects';
+  $('#subject-picker').hidden=!named;
   $('#subnetfield').hidden=mode!=='subnet'&&!named;
   $('#identityfield').hidden=mode!=='identity';
   $('#subnet').readOnly=named;
   $('#iphelp').hidden=named;
-  if(named)$('#subnet').value=$('#mode').selectedOptions[0].dataset.ips;
+  if(named){
+    const checked=$('#subject-choices').querySelectorAll('input:checked');
+    const tokens=Array.from(checked,box=>pocTokens(box.dataset.ips)).flat();
+    $('#subnet').value=[...new Set(tokens)].join(', ');
+  }
 }
 
 function refreshNamedNetworks(){
-  const select=$('#mode'),group=$('#named-networks'),previous=select.value;
+  const select=$('#mode');
   const subjects=connection.subjects||[];
-  group.label=t('namedNetworks');
-  group.replaceChildren(...subjects.map(subject=>{
-    const option=new Option(subject.name,'subject:'+subject.name);
-    option.dataset.ips=subject.ips;
-    return option;
+  const choices=$('#subject-choices');
+  const selected=new Set(Array.from(choices.querySelectorAll('input:checked'),box=>box.value));
+  choices.replaceChildren(...subjects.map(subject=>{
+    const box=document.createElement('input');
+    box.type='checkbox';box.value=subject.name;box.dataset.ips=subject.ips;
+    box.checked=selected.has(subject.name);
+    const label=document.createElement('label');
+    const caption=document.createElement('span');
+    caption.textContent=subject.name;
+    label.append(box,caption);
+    return label;
   }));
-  group.hidden=!subjects.length;
-  // Keep the address filter if the selected subject was renamed or removed.
-  select.value=previous;
-  if(!select.value)select.value='subnet';
+  $('#named-networks').hidden=!subjects.length;
+  // Keep the address filter if a selected subject was renamed or removed.
+  if(select.value==='subjects'&&[...selected].some(name=>!subjects.some(s=>s.name===name)))select.value='subnet';
+  if(select.value==='subjects'&&!subjects.length)select.value='all';
   updateSourceFilterFields();
 }
 

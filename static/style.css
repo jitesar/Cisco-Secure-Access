@@ -119,3 +119,10 @@ fieldset{border:0;padding:0;margin:0;min-width:0}#filtercontrols{width:100%}fiel
 #poc-custom:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:12px}
 #poc-subjects{padding-left:20px;line-height:1.55;overflow-wrap:anywhere}
 #poc-range,#poc-impact{color:#afc2d4}
+
+#subject-picker{min-inline-size:0;border:1px solid #33455b;border-radius:8px;margin:14px 0 0;padding:8px 14px 12px}
+#subject-picker legend{padding:0 6px;color:var(--ink)}
+#subject-choices{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(2rem,1fr);align-items:start;overflow-x:auto;padding-block:4px}
+#subject-choices label{display:flex;flex-direction:column;align-items:center;min-width:0;padding-inline:3px;gap:7px;text-align:center;overflow-wrap:anywhere;cursor:pointer}
+#subject-choices input{width:1rem;height:1rem;margin:0;accent-color:#36cbb1}
+#subject-choices label span{writing-mode:vertical-rl;text-orientation:sideways;transform:rotate(180deg);white-space:nowrap}

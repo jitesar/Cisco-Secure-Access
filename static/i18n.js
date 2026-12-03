@@ -2,7 +2,7 @@
 // Shared keys keep static UI, live reports, chart and errors in the same locale.
 const MESSAGES = {
   cs: {
-    namedNetworks:'Pojmenované IP rozsahy',
+    chooseSubjects:'Vyber alespoň jeden subjekt.', namedNetworks:'Pojmenované IP rozsahy',
     transferDestinationView:'Zobrazit cíl', transferServerView:'Server Name', transferIPView:'IP / hostname', transferDestinationServer:'Server Name',
     timeZoneTitle:'Zobrazení data a času', timeZoneLabel:'Časová zóna', timeZoneSave:'Uložit časovou zónu', timeZoneHint:'Zóna platí pro filtry, grafy, detaily i reporty. V češtině se datum zobrazuje v pořadí den, měsíc, rok a čas ve 24hodinovém formátu. Volba se ukládá v tomto prohlížeči.', timeZoneExample:'Ukázka: {example}', timeZoneSaved:'Časová zóna byla uložena.', timeZoneInvalid:'Neplatná časová zóna.', timeZoneStorage:'Časovou zónu nelze uložit do úložiště prohlížeče.', dstAmbiguous:'Tento místní čas se při změně letního času opakuje. Vyber hranici intervalu mimo opakovanou hodinu.',
     savedFiltersTitle:'Uložené filtry', savedFilterChoose:'Vyber uložený filtr', savedFilterName:'Název filtru', savedFilterSave:'Uložit / aktualizovat', savedFilterLoad:'Použít filtr', savedFilterDelete:'Smazat',
@@ -68,7 +68,7 @@ const MESSAGES = {
     csvHour:'Hodina', csvReceived:'Přijaté bajty', csvSent:'Odeslané bajty', csvSource:'Zdroj', csvIP:'IP filtr', csvIdentity:'Identita', csvScope:'Druh provozu', csvFrom:'Filtr od', csvTo:'Filtr do', csvFilename:'csa-prenosy.csv',
   },
   en: {
-    namedNetworks:'Named IP ranges',
+    chooseSubjects:'Select at least one subject.', namedNetworks:'Named IP ranges',
     transferDestinationView:'Display destination', transferServerView:'Server Name', transferIPView:'IP / hostname', transferDestinationServer:'Server Name',
     backupTooLarge:'The backup exceeds the 16 MiB data limit. Reduce the saved filters.', backupFilterRollbackFailed:'Connection restore failed and the previous filters could not be written back to browser storage. Check storage permissions and saved filters.',
     timeZoneTitle:'Date and time display', timeZoneLabel:'Time zone', timeZoneSave:'Save time zone', timeZoneHint:'Applies to filters, charts, details and reports. In English, date and time formats follow the zone’s region. The choice is stored in this browser.', timeZoneExample:'Example: {example}', timeZoneSaved:'Time zone saved.', timeZoneInvalid:'Invalid time zone.', timeZoneStorage:'Could not save the time zone in browser storage.', dstAmbiguous:'This local time repeats during a daylight-saving transition. Choose an interval boundary outside the repeated hour.',
