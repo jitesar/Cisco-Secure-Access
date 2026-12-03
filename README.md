@@ -56,6 +56,10 @@ If you keep the same S3 path and region, leave both key fields blank to reuse th
 - Select Internet, Private Access or unclassified firewall traffic, based on the `Private Flow` field. When Private Flow is empty, an optional Rule ID mapping can supply the traffic type. Otherwise the record stays unclassified. Web proxy provides a separate Internet traffic view.
 - Use a preset or a custom From–To interval within the last 30 days, ending no later than the current time. The GUI accepts minute-level boundaries.
 
+Selecting **Engineering lab** fills the IP filter with both source addresses assigned to that subject.
+
+![Expanded Filter by menu showing Engineering lab selected under Named IP ranges and its two source addresses](docs/screenshots/named-ip-ranges.png)
+
 ### IP filter examples
 
 | Input | Matches |
