@@ -115,6 +115,14 @@ Choose the display time zone in **S3 settings → Date and time display**. It ap
 
 Choose a preset ending at the last synchronization or enter a custom interval. The dialog shows whether detailed history covers all sources or only watched subjects. When a backfill is needed, it explains the retention and disk impact before you start synchronization. The workbook shows both measurements per subject and source IP. Its deciding volume is the larger of the firewall and proxy totals for each subject.
 
+The example below uses four sample subjects. The one-month interval includes extended history for their watched addresses.
+
+![PoC Report dialog showing the one-month period, detail coverage and four named subjects](docs/screenshots/poc-dialog.png)
+
+In the exported Excel summary, Branch office contributes 9 GB from Web Proxy and Engineering lab contributes 7 GB from Cloud Firewall. Test network appears with zero active IPs.
+
+![Excel summary for the same four subjects, with five active IPs and a deciding volume of 17 GB](docs/screenshots/poc-excel-summary.png)
+
 Use **Export report** above the summary cards to download the currently displayed report as **CSV**, **Excel (.xls)** or **PDF**. Exports use the displayed snapshot and its applied filters, even if you have edited the form without selecting **Show traffic**. Downloads are temporarily disabled while a new report is loading. Reports with no matching records can also be exported. Enable **Complete report (Cloud Firewall + Web Proxy)** to include both sources in one file. Each section shows its applied filters and totals. The PDF includes clickable contents, links back to the contents, and cards for traffic volume and firewall traffic types.
 
 All three formats include:
