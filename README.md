@@ -123,6 +123,10 @@ In the exported Excel summary, Branch office contributes 9 GB from Web Proxy and
 
 ![Excel summary for the same four subjects, with five active IPs and a deciding volume of 17 GB](docs/screenshots/poc-excel-summary.png)
 
+The Branch office PDF breaks the same 3 GB of Cloud Firewall traffic and 9 GB of Web Proxy traffic down by day and by source IP. [Open the sample PDF](docs/examples/poc-branch-office.pdf).
+
+[![Branch office PDF with daily traffic charts and a breakdown for its two active source IPs](docs/screenshots/poc-branch-office.png)](docs/examples/poc-branch-office.pdf)
+
 Use **Export report** above the summary cards to download the currently displayed report as **CSV**, **Excel (.xls)** or **PDF**. Exports use the displayed snapshot and its applied filters, even if you have edited the form without selecting **Show traffic**. Downloads are temporarily disabled while a new report is loading. Reports with no matching records can also be exported. Enable **Complete report (Cloud Firewall + Web Proxy)** to include both sources in one file. Each section shows its applied filters and totals. The PDF includes clickable contents, links back to the contents, and cards for traffic volume and firewall traffic types.
 
 All three formats include:
