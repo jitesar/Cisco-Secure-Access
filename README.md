@@ -1,10 +1,10 @@
 # CSA Traffic — Cisco Secure Access Traffic Dashboard
 
-[![Download latest release ZIP](https://img.shields.io/badge/Download-latest%20release%20ZIP-2ec4a6?style=for-the-badge&logo=github)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.20/csa-traffic-v0.20.zip)
+[![Download latest release ZIP](https://img.shields.io/badge/Download-latest%20release%20ZIP-2ec4a6?style=for-the-badge&logo=github)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.21/csa-traffic-v0.21.zip)
 
-**[Download ZIP (v0.20)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.20/csa-traffic-v0.20.zip)** · [Latest release and installation notes](https://github.com/jitesar/Cisco-Secure-Access/releases/latest)
+**[Download ZIP (v0.21)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.21/csa-traffic-v0.21.zip)** · [Latest release and installation notes](https://github.com/jitesar/Cisco-Secure-Access/releases/latest)
 
-Local application, version 0.20, for analyzing traffic volumes from Cisco Secure Access logs exported to Amazon S3. Filter by subnet, IP range, address list or identity, select a time period within the last 30 days, and view upload/download totals and an hourly chart.
+Local application, version 0.21, for analyzing traffic volumes from Cisco Secure Access logs exported to Amazon S3. Filter by subnet, IP range, address list or identity, select a time period within the last 30 days, and view upload/download totals and an hourly chart.
 
 ![Web Proxy dashboard with source IP filters, saved filters and sync coverage](docs/screenshots/dashboard-filters.png)
 
@@ -22,7 +22,7 @@ Local application, version 0.20, for analyzing traffic volumes from Cisco Secure
 
 ## Quick start
 
-1. Download the **[v0.20 application ZIP](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.20/csa-traffic-v0.20.zip)**, extract it, and open the folder containing `app.py`. Alternatively, clone the repository:
+1. Download the **[v0.21 application ZIP](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.21/csa-traffic-v0.21.zip)**, extract it, and open the folder containing `app.py`. Alternatively, clone the repository:
 
    ```sh
    git clone https://github.com/jitesar/Cisco-Secure-Access.git
@@ -292,6 +292,6 @@ Node.js 18+ is needed only for the developer checks, not to run the application.
 
 ### Saved search filters
 
-Name the current filter and select **Save / update**. Saved filters include the measurement source, address or identity filter, traffic type and time selection. Select one and choose **Apply filter** to run it, or **Delete** to remove it. Saving under the same name replaces that filter (up to 100 saved filters).
+Name the current filter and select **Save / update**. Saved filters include the measurement source, address or identity filter, traffic type and time selection. Filters saved with **Named IP ranges** restore the checked subjects and use their current addresses. If a selected subject was removed or renamed, the filter uses its saved address list. To add subject names to an older address-only filter, select the subjects and save it again. Select one of the saved filters and choose **Apply filter** to run it, or **Delete** to remove it. Saving under the same name replaces that filter (up to 100 saved filters).
 
 Quick periods such as **24 hours** are recalculated relative to the current time when applied. Custom From–To intervals keep their original dates; if they fall outside the last 30 days, adjust the interval before running the search. Filters persist in this browser's local storage for the application URL. They are included in encrypted configuration backups, so they can be restored on another computer, but are excluded from the application ZIP. Clearing browser site data removes the local copies. Saved custom intervals retain their original UTC instants; relative periods are recalculated when applied.

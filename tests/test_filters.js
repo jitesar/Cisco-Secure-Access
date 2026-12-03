@@ -36,6 +36,22 @@ const run=script=>vm.runInContext(script,context),snapshot=()=>JSON.parse(memory
   writesFail=true;get('#saved-filter-name').value='Cannot persist';run('saveSearchFilter()');assert.equal(get('#saved-filter-message').textContent,'savedFiltersStorage');assert.equal(snapshot().length,2);writesFail=false;
   get('#saved-filter-select').value='Custom identity';get('#saved-filter-delete').handlers.click();assert.equal(snapshot().length,1);assert.equal(get('#saved-filter-message').textContent,'savedFilterDeleted');
   get('#saved-filter-name').value='';run('saveSearchFilter()');assert.equal(get('#saved-filter-message').textContent,'savedFilterNameRequired');
+  // Reload a named selection after changing the checkboxes and its configured addresses.
+  const boxes=['DEVOPS','CCC','Other'].map((value,i)=>({value,checked:i<2,dataset:{ips:'192.0.2.'+(i+1)}}));
+  get('#subject-choices').querySelectorAll=selector=>selector==='input:checked'?boxes.filter(box=>box.checked):boxes;
+  context.pocTokens=value=>value.split(', ');
+  get('#mode').value='subjects';get('#saved-filter-name').value='Combined';
+  run('updateSourceFilterFields();saveSearchFilter()');
+  assert.deepEqual(snapshot()[1].subjects,['DEVOPS','CCC']);
+  assert.deepEqual(Array.from(run('readSavedFilters()[1].subjects')),['DEVOPS','CCC']);
+  boxes.forEach(box=>box.checked=box.value==='Other');
+  boxes[1].dataset.ips='192.0.2.10';
+  run('savedFilters=[];initializeSavedFilters()');get('#saved-filter-select').value='Combined';
+  await run('applySavedFilter()');
+  assert.deepEqual(boxes.map(box=>box.checked),[true,true,false]);
+  assert.equal(get('#mode').value,'subjects');assert.equal(get('#subnet').value,'192.0.2.1, 192.0.2.10');
+  boxes.splice(1,1);await run('applySavedFilter()');
+  assert.equal(get('#mode').value,'subnet');assert.equal(get('#subnet').value,'192.0.2.1, 192.0.2.2');
   const valid=snapshot()[0];assert.throws(()=>context.validateSavedFilters([valid,valid]));
   for(const hours of [336,504])assert.doesNotThrow(()=>context.validateSavedFilters([{...valid,hours}]));
   for(const changes of [{hours:999},{source:'invalid'},{from:'invalid'},{mode:'invalid'},{scope:'invalid'},{name:''}])assert.throws(()=>context.validateSavedFilters([{...valid,...changes}]));

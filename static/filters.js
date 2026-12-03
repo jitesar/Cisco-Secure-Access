@@ -16,12 +16,14 @@ function validateSavedFilters(value){
       typeof item.subnet!=='string'||item.subnet.length>100000||typeof item.identity!=='string'||item.identity.length>16384||
       !(item.hours===null||[1,24,72,168,336,504,720].includes(item.hours))||
       typeof item.from!=='string'||typeof item.to!=='string'||!Number.isFinite(Date.parse(item.from))||!Number.isFinite(Date.parse(item.to)))throw Error('savedFiltersInvalid');
+    if(item.subjects!==undefined&&(item.mode!=='subnet'||!Array.isArray(item.subjects)||!item.subjects.length||
+      item.subjects.some(name=>typeof name!=='string'||!name.trim())))throw Error('savedFiltersInvalid');
     names.add(item.name);
   }
   return value;
 }
 function copySavedFilters(value){
-  return validateSavedFilters(value).map(({name,source,mode,scope,subnet,identity,hours,from,to,connections})=>({name,source,mode,scope,subnet,identity,hours,from,to,...(connections?{connections:cleanConnectionFilters(connections)}:{})}));
+  return validateSavedFilters(value).map(({name,source,mode,scope,subnet,identity,hours,from,to,connections,subjects})=>({name,source,mode,scope,subnet,identity,hours,from,to,...(subjects?{subjects:[...subjects]}:{}),...(connections?{connections:cleanConnectionFilters(connections)}:{})}));
 }
 function readSavedFilters(){
   try{const raw=localStorage.getItem(SAVED_FILTERS_KEY);return copySavedFilters(raw?JSON.parse(raw):[])}catch(_){throw Error('savedFiltersStorageRead')}
@@ -103,6 +105,9 @@ function saveSearchFilter(){
     const name=$('#saved-filter-name').value.trim();if(!name||name.length>80)throw Error('savedFilterNameRequired');
     const query=params(),quick=document.querySelector('[data-hours].selected');
     const item={...(Object.keys(activeConnectionFilters).length?{connections:activeConnectionFilters}:{}),name,source,mode:query.get('subnet')?'subnet':$('#mode').value,scope:query.get('scope'),subnet:query.get('subnet'),identity:query.get('identity'),hours:quick?Number(quick.dataset.hours):null,from:query.get('from'),to:query.get('to')};
+    if($('#mode').value==='subjects'){
+      item.subjects=Array.from($('#subject-choices').querySelectorAll('input:checked'),box=>box.value);
+    }
     const next=savedFilters.filter(filter=>filter.name!==name);next.push(item);
     if(next.length>100)throw Error('savedFiltersLimit');
     persistSavedFilters(next,name);savedFilterFeedback('savedFilterSaved');
@@ -114,6 +119,16 @@ async function applySavedFilter(){
   document.querySelectorAll('[data-source]').forEach(button=>button.classList.toggle('active',button.dataset.source===source));
   $('#sourcedesc').textContent=t(source==='proxy'?'sourceProxy':'sourceFirewall');
   $('#mode').value=item.mode;$('#subnet').value=item.subnet;
+  if(item.subjects){
+    const boxes=Array.from($('#subject-choices').querySelectorAll('input'));
+    const available=new Set(boxes.map(box=>box.value));
+    const selected=new Set(item.subjects);
+    // Keep the saved address list if any named subject has been removed.
+    if(item.subjects.every(name=>available.has(name))){
+      for(const box of boxes)box.checked=selected.has(box.value);
+      $('#mode').value='subjects';
+    }
+  }
   if(item.identity&&![...$('#identity').options].some(option=>option.value===item.identity))$('#identity').add(new Option(item.identity,item.identity));
   $('#identity').value=item.identity;
   updateSourceFilterFields();
