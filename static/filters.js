@@ -61,11 +61,37 @@ function persistSavedFilters(next,selected){
   try{localStorage.setItem(SAVED_FILTERS_KEY,JSON.stringify(next))}catch(_){throw Error('savedFiltersStorage')}
   savedFilters=next;renderSavedFilters(selected);
 }
+function updateSourceFilterFields(){
+  const mode=$('#mode').value;
+  const named=mode.startsWith('subject:');
+  $('#subnetfield').hidden=mode!=='subnet'&&!named;
+  $('#identityfield').hidden=mode!=='identity';
+  $('#subnet').readOnly=named;
+  $('#iphelp').hidden=named;
+  if(named)$('#subnet').value=$('#mode').selectedOptions[0].dataset.ips;
+}
+
+function refreshNamedNetworks(){
+  const select=$('#mode'),group=$('#named-networks'),previous=select.value;
+  const subjects=connection.subjects||[];
+  group.label=t('namedNetworks');
+  group.replaceChildren(...subjects.map(subject=>{
+    const option=new Option(subject.name,'subject:'+subject.name);
+    option.dataset.ips=subject.ips;
+    return option;
+  }));
+  group.hidden=!subjects.length;
+  // Keep the address filter if the selected subject was renamed or removed.
+  select.value=previous;
+  if(!select.value)select.value='subnet';
+  updateSourceFilterFields();
+}
+
 function saveSearchFilter(){
   try{
     const name=$('#saved-filter-name').value.trim();if(!name||name.length>80)throw Error('savedFilterNameRequired');
     const query=params(),quick=document.querySelector('[data-hours].selected');
-    const item={...(Object.keys(activeConnectionFilters).length?{connections:activeConnectionFilters}:{}),name,source,mode:$('#mode').value,scope:query.get('scope'),subnet:query.get('subnet'),identity:query.get('identity'),hours:quick?Number(quick.dataset.hours):null,from:query.get('from'),to:query.get('to')};
+    const item={...(Object.keys(activeConnectionFilters).length?{connections:activeConnectionFilters}:{}),name,source,mode:query.get('subnet')?'subnet':$('#mode').value,scope:query.get('scope'),subnet:query.get('subnet'),identity:query.get('identity'),hours:quick?Number(quick.dataset.hours):null,from:query.get('from'),to:query.get('to')};
     const next=savedFilters.filter(filter=>filter.name!==name);next.push(item);
     if(next.length>100)throw Error('savedFiltersLimit');
     persistSavedFilters(next,name);savedFilterFeedback('savedFilterSaved');
@@ -79,7 +105,7 @@ async function applySavedFilter(){
   $('#mode').value=item.mode;$('#subnet').value=item.subnet;
   if(item.identity&&![...$('#identity').options].some(option=>option.value===item.identity))$('#identity').add(new Option(item.identity,item.identity));
   $('#identity').value=item.identity;
-  $('#subnetfield').hidden=item.mode!=='subnet';$('#identityfield').hidden=item.mode!=='identity';
+  updateSourceFilterFields();
   $('#scope').value=source==='proxy'?'all':item.scope;$('#scope').disabled=source==='proxy';
   if(item.hours!==null)preset(item.hours);
   else{updateDateBounds();$('#from').value=localValue(new Date(item.from));$('#to').value=localValue(new Date(item.to));refreshIntervalFields();document.querySelectorAll('[data-hours]').forEach(button=>button.classList.remove('selected'))}

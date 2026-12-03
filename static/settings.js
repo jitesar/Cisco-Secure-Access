@@ -83,6 +83,7 @@ function showSettings(){
 }
 
 function updateConnectionUI(){
+  refreshNamedNetworks();
   $('#setupbanner').hidden=connection.configured;
   $('#filtercontrols').disabled=!connection.configured;
   $('#sync').disabled=!connection.configured||Boolean(lastStatus?.running);
@@ -180,6 +181,7 @@ async function changeWindow(prune){
     }else{
       delete connection.subjects;
       Object.assign(connection,result);
+      refreshNamedNetworks();
       if(current){current.retention=result;current.retentionPending=true;render()}
       message.textContent=t('windowSaved');
     }
