@@ -119,13 +119,15 @@ Choose the display time zone in **S3 settings → Date and time display**. It ap
 
 Choose a preset ending at the last synchronization or enter a custom interval. The dialog shows whether detailed history covers all sources or only watched subjects. When a backfill is needed, it explains the retention and disk impact before you start synchronization. The workbook shows both measurements per subject and source IP. Its deciding volume is the larger of the firewall and proxy totals for each subject.
 
-The example below uses four sample subjects. The one-month interval includes extended history for their watched addresses. [Download the sample PoC Report ZIP](https://github.com/jitesar/Cisco-Secure-Access/raw/refs/heads/main/docs/examples/poc-report-sample.zip) to open the Excel summary and individual PDFs for Branch office, Engineering lab, Monitoring and Test network.
+In v0.22, select the subjects to include in the ZIP. Enable **Include ACL rule hit counts** to add per-rule statistics to each subject PDF. The dialog below shows three of four fictional subjects selected for a one-month report.
 
-![PoC Report dialog showing the one-month period, detail coverage and four named subjects](docs/screenshots/poc-dialog.png)
+![PoC Report v0.22 with ACL hit counts enabled and Branch office, Engineering lab and Monitoring selected. Test network is unchecked.](docs/screenshots/poc-dialog.png)
 
-In the exported Excel summary, Branch office contributes 9 GB from Web Proxy and Engineering lab contributes 7 GB from Cloud Firewall. Test network appears with zero active IPs.
+The Excel workbook shows those three subjects in the summary, followed by their source IPs. The Cloud Firewall and Web Proxy columns line up across both tables. In the Branch office row, the Web Proxy total is 9 GB: 7.90 GB received and 1.10 GB sent.
 
-![Excel summary for the same four subjects, with five active IPs and a deciding volume of 17 GB](docs/screenshots/poc-excel-summary.png)
+![PoC Excel workbook with received, sent and bold total volumes grouped by Cloud Firewall and Web Proxy, followed by per-IP traffic and record counts.](docs/screenshots/poc-excel-summary.png)
+
+[Download the four-subject sample ZIP](https://github.com/jitesar/Cisco-Secure-Access/raw/refs/heads/main/docs/examples/poc-report-sample.zip) to explore the example workbook and individual PDFs for Branch office, Engineering lab, Monitoring and Test network.
 
 The Branch office PDF breaks the same 3 GB of Cloud Firewall traffic and 9 GB of Web Proxy traffic down by day and by source IP. [Open the sample PDF](docs/examples/poc-branch-office.pdf).
 
