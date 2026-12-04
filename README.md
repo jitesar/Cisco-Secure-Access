@@ -127,11 +127,11 @@ The Excel workbook shows those three subjects in the summary, followed by their 
 
 ![PoC Excel workbook with received, sent and bold total volumes grouped by Cloud Firewall and Web Proxy, followed by per-IP traffic and record counts.](docs/screenshots/poc-excel-summary.png)
 
-[Download the four-subject sample ZIP](https://github.com/jitesar/Cisco-Secure-Access/raw/refs/heads/main/docs/examples/poc-report-sample.zip) to explore the example workbook and individual PDFs for Branch office, Engineering lab, Monitoring and Test network.
+[Download the v0.22 sample ZIP](https://github.com/jitesar/Cisco-Secure-Access/raw/refs/heads/main/docs/examples/poc-report-sample.zip) for the workbook shown above and three PDFs with ACL hit counts enabled: Branch office, Engineering lab and Monitoring. All addresses, rule names and traffic figures in the sample are fictional.
 
-The Branch office PDF breaks the same 3 GB of Cloud Firewall traffic and 9 GB of Web Proxy traffic down by day and by source IP. [Open the sample PDF](docs/examples/poc-branch-office.pdf).
+The Branch office PDF shows 3 GB of Cloud Firewall traffic and 9 GB of Web Proxy traffic. Its ACL table accounts for all 6,000 firewall records and 10,300 proxy records. [Open the sample PDF](docs/examples/poc-branch-office.pdf).
 
-[![Branch office PDF with daily traffic charts and a breakdown for its two active source IPs](docs/screenshots/poc-branch-office.png)](docs/examples/poc-branch-office.pdf)
+[![Branch office PDF from the sample ZIP showing daily traffic, hits by ACL rule and two active source IPs](docs/screenshots/poc-branch-office.png)](docs/examples/poc-branch-office.pdf)
 
 Use **Export report** above the summary cards to download the currently displayed report as **CSV**, **Excel (.xls)** or **PDF**. Exports use the displayed snapshot and its applied filters, even if you have edited the form without selecting **Show traffic**. Downloads are temporarily disabled while a new report is loading. Reports with no matching records can also be exported. Enable **Complete report (Cloud Firewall + Web Proxy)** to include both sources in one file. Each section shows its applied filters and totals. The PDF includes clickable contents, links back to the contents, and cards for traffic volume and firewall traffic types.
 
