@@ -20,7 +20,7 @@ for(const lang of ['cs','en']){
   assert(csv.includes("' =HYPERLINK"));
   assert(csv.includes('Žluťoučký kůň'));
   assert(!csv.includes('secretAccessKey'));
-  const xls=context.reportXLS(doc.rows);
+  const xls=context.reportXLS(doc.rows,doc.styles);
   assert.equal(Buffer.from(xls.slice(0,8)).toString('hex'),'d0cf11e0a1b11ae1');
   if(output){fs.mkdirSync(output,{recursive:true});fs.writeFileSync(path.join(output,'report-'+lang+'.xls'),xls);fs.writeFileSync(path.join(output,'report-'+lang+'.csv'),csv)}
   const empty=context.reportDocument({...snapshot,totals:{received:0,sent:0,records:0,missing:0,unknown:0},top:[],series:[],coverage:{records:0}},context.t);

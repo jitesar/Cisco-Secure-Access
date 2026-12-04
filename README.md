@@ -1,10 +1,10 @@
 # CSA Traffic — Cisco Secure Access Traffic Dashboard
 
-[![Download latest release ZIP](https://img.shields.io/badge/Download-latest%20release%20ZIP-2ec4a6?style=for-the-badge&logo=github)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.21/csa-traffic-v0.21.zip)
+[![Download latest release ZIP](https://img.shields.io/badge/Download-latest%20release%20ZIP-2ec4a6?style=for-the-badge&logo=github)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.22/csa-traffic-v0.22.zip)
 
-**[Download ZIP (v0.21)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.21/csa-traffic-v0.21.zip)** · [Latest release and installation notes](https://github.com/jitesar/Cisco-Secure-Access/releases/latest)
+**[Download ZIP (v0.22)](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.22/csa-traffic-v0.22.zip)** · [Latest release and installation notes](https://github.com/jitesar/Cisco-Secure-Access/releases/latest)
 
-Local application, version 0.21, for analyzing traffic volumes from Cisco Secure Access logs exported to Amazon S3. Filter by subnet, IP range, address list or identity, select a time period within the last 30 days, and view upload/download totals and an hourly chart.
+Local application, version 0.22, for analyzing traffic volumes from Cisco Secure Access logs exported to Amazon S3. Filter by subnet, IP range, address list or identity, select a time period within the last 30 days, and view upload/download totals and an hourly chart.
 
 ![Web Proxy dashboard with source IP filters, saved filters and sync coverage](docs/screenshots/dashboard-filters.png)
 
@@ -22,7 +22,7 @@ Local application, version 0.21, for analyzing traffic volumes from Cisco Secure
 
 ## Quick start
 
-1. Download the **[v0.21 application ZIP](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.21/csa-traffic-v0.21.zip)**, extract it, and open the folder containing `app.py`. Alternatively, clone the repository:
+1. Download the **[v0.22 application ZIP](https://github.com/jitesar/Cisco-Secure-Access/releases/download/v0.22/csa-traffic-v0.22.zip)**, extract it, and open the folder containing `app.py`. Alternatively, clone the repository:
 
    ```sh
    git clone https://github.com/jitesar/Cisco-Secure-Access.git

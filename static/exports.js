@@ -26,7 +26,7 @@ function reportDocument(snapshot, translate, generated=new Date()) {
     [translate('csvIP'),q.get('subnet')||translate('allSources')],
     [translate('csvIdentity'),q.get('identity')||translate('allSources')],
     [translate('csvScope'),translate(({all:'allTraffic',internet:'internet',private:'private',unknown:'unknownTraffic'})[q.get('scope')])],
-    ...[['protocol',q.get('source')==='proxy'?'httpMethod':'networkProtocol'],['action','transferAction'],['destinationip','filterDestIP'],['destinationport','filterDestPort'],['servername','Server Name'],['ruleid','Rule ID']].filter(([key])=>q.get(key)).map(([key,label])=>[translate(label),key==='action'&&q.get('equivalentBlock')==='1'?'DENY / BLOCK':q.get(key)]),
+    ...[['protocol',q.get('source')==='proxy'?'httpMethod':'networkProtocol'],['action','transferAction'],['destinationip','filterDestIP'],['destinationport','filterDestPort'],['servername','Server Name'],['ruleid',snapshot.ruleNames?.[q.get('ruleid')]?'aclRuleName':'Rule ID']].filter(([key])=>q.get(key)).map(([key,label])=>[translate(label),key==='ruleid'?(snapshot.ruleNames?.[q.get(key)]||q.get(key)):key==='action'&&q.get('equivalentBlock')==='1'?'DENY / BLOCK':q.get(key)]),
     [translate('csvFrom'),stamp(q.get('from'))],
     [translate('csvTo'),stamp(q.get('to'))],
     [translate('reportSynced'),snapshot.lastSync?stamp(snapshot.lastSync):translate('reportNotSynced')],
@@ -69,7 +69,14 @@ function reportDocument(snapshot, translate, generated=new Date()) {
   const series=snapshot.series.map(x=>[stamp(x.ts*1000),x.received,x.sent,x.received+x.sent]);
   const ips=snapshot.top.map(x=>[x.label==='Neznámá IP'?translate('unknownIP'):x.label,x.received,x.sent,x.received+x.sent,x.records]);
   const summary={total,received:totals.received,sent:totals.sent,records:totals.records,rate:total*8/seconds};
-  return {period:{from:q.get('from'),to:q.get('to'),zone},summary,summaryIndex,afterSummary,classificationIndex,classification:snapshot.classification,metadata:rows, hourly,top,series,seriesTimes:snapshot.series.map(x=>x.ts*1000),ips, rows:[...rows,[],[translate('chartTitle')],hourly,...series,[],[translate('topTitle')],top,...ips]};
+  const chartHeading=[translate('chartTitle')],topHeading=[translate('topTitle')];
+  const styles=new Map([[rows[0],'title'],[rows[summaryIndex],'section'],[rows[summaryIndex+3],'total'],
+    [rows[afterSummary+3],'section'],[chartHeading,'section'],[topHeading,'section'],[hourly,'header'],[top,'header']]);
+  if(classificationIndex!==null){
+    styles.set(rows[classificationIndex],'section');
+    styles.set(rows[classificationIndex+2],'header');
+  }
+  return {styles,period:{from:q.get('from'),to:q.get('to'),zone},summary,summaryIndex,afterSummary,classificationIndex,classification:snapshot.classification,metadata:rows, hourly,top,series,seriesTimes:snapshot.series.map(x=>x.ts*1000),ips, rows:[...rows,[],chartHeading,hourly,...series,[],topHeading,top,...ips]};
 }
 
 function reportCSV(rows) {
@@ -92,11 +99,11 @@ function exportUTF16(text){return exportBytes(text.length*2,v=>{for(let i=0;i<te
 
 // BIFF8 workbook in a Compound File Binary container, as specified in MS-XLS/MS-CFB.
 // Strings are shared text cells, never formulas. No HTML disguised as .xls.
-function reportXLS(rows) {
+function reportXLS(rows,styles=new Map(),widths=[64,46,24,24,24],tableRoles=new Map()) {
   const record=(id,data=new Uint8Array())=>exportJoin([exportBytes(4,v=>{v.setUint16(0,id,true);v.setUint16(2,data.length,true)}),data]);
   const bof=type=>record(0x0809,exportBytes(16,v=>{v.setUint16(0,0x0600,true);v.setUint16(2,type,true);v.setUint16(4,0x0dbb,true);v.setUint16(6,1997,true);v.setUint32(8,0x41,true);v.setUint32(12,6,true)}));
-  const font=bold=>record(0x0031,exportJoin([exportBytes(16,v=>{v.setUint16(0,220,true);v.setUint16(4,0x7fff,true);v.setUint16(6,bold?700:400,true);v.setUint8(14,5);v.setUint8(15,1)}),exportUTF16('Arial')]));
-  const xf=(style,fontIndex=0,format=0)=>record(0x00e0,exportBytes(20,v=>{v.setUint16(0,fontIndex,true);v.setUint16(2,format,true);v.setUint16(4,style?0xfff5:1,true);v.setUint8(6,0x28);v.setUint8(9,0xfc)}));
+  const font=(bold,color=0x7fff,height=210)=>record(0x0031,exportJoin([exportBytes(16,v=>{v.setUint16(0,height,true);v.setUint16(4,color,true);v.setUint16(6,bold?700:400,true);v.setUint8(14,5);v.setUint8(15,1)}),exportUTF16('Arial')]));
+  const xf=(style,fontIndex=0,format=0,fill=0,horizontal=0,leftBorder=false,vertical=2)=>record(0x00e0,exportBytes(20,v=>{v.setUint16(0,fontIndex,true);v.setUint16(2,format,true);v.setUint16(4,style?0xfff5:1,true);v.setUint8(6,0x08|(vertical<<4)|horizontal);v.setUint8(9,0xfc);if(leftBorder)v.setUint32(10,2|(15<<16),true);if(fill){v.setUint32(14,1<<26,true);v.setUint16(18,fill|(0x41<<7),true)}}));
   const strings=[],indices=new Map();let stringCells=0;
   for(const row of rows)for(const value of row)if(typeof value!=='number'){
     const text=String(value??'');if(text.length>32767)throw Error('exportTooLarge');
@@ -118,28 +125,62 @@ function reportXLS(rows) {
   }
   flushSST();
   const globals=[bof(5),record(0x0042,exportBytes(2,v=>v.setUint16(0,1200,true))),
-    record(0x003d,exportBytes(18,v=>{v.setUint16(4,16000,true);v.setUint16(6,10000,true);v.setUint16(8,0x38,true);v.setUint16(14,1,true);v.setUint16(16,600,true)})),font(false),font(true)];
+    record(0x003d,exportBytes(18,v=>{v.setUint16(4,16000,true);v.setUint16(6,10000,true);v.setUint16(8,0x38,true);v.setUint16(14,1,true);v.setUint16(16,600,true)})),font(false),font(true,9),font(true,9,300),font(true,8),font(false,9)];
+  // BIFF palette indices 8–13: navy, white, teal, slate, pale teal and pale blue.
+  const colors=[[20,44,65],[255,255,255],[13,103,103],[52,77,98],[205,239,231],[237,244,249],[231,222,249],[101,137,156]];
+  globals.push(record(0x0092,new Uint8Array([colors.length,0,...colors.flatMap(rgb=>[...rgb,0])])));
   for(let i=0;i<15;i++)globals.push(xf(true));
-  globals.push(xf(false),xf(false,1),xf(false,0,3),xf(false,0,4));
+  const formats={};
+  let rightHeader,dividedHeader;
+  let index=15;
+  for(const [role,fontIndex,fill] of [['body',0,0],['band',0,13],['title',2,8],['section',1,10],['subjectName',1,10],['sectionDetail',5,10],['header',1,11],['total',3,12],['received',0,12],['proxyReceived',0,12],['sent',0,14],['boldBody',3,0],['boldBand',3,13],['boldTotal',3,12]]){
+    formats[role]=index;
+    const vertical=role==='subjectName'||role==='sectionDetail'?1:2; // BIFF vertical alignment: center or bottom.
+    for(const format of [0,3,4])globals.push(xf(false,role==='total'&&tableRoles.size&&format!==0?0:fontIndex,format,fill,0,role==='proxyReceived',vertical));
+    index+=3;
+    if(role==='header'){
+      rightHeader=index++;
+      globals.push(xf(false,fontIndex,0,fill,3));
+      dividedHeader=index++;
+      globals.push(xf(false,fontIndex,0,fill,3,true));
+    }
+  }
   globals.push(record(0x0293,exportBytes(4,v=>{v.setUint16(0,0x8000,true)})));
   const bound=offset=>record(0x0085,exportJoin([exportBytes(8,v=>{v.setUint32(0,offset,true);v.setUint8(6,6);v.setUint8(7,1)}),exportUTF16('Report')]));
   globals.push(...sst,bound(0),record(0x000a));
-  const sheet=[bof(0x10),record(0x0200,exportBytes(14,v=>{v.setUint32(4,rows.length,true);v.setUint16(10,5,true)}))];
-  for(let c=0;c<5;c++)sheet.push(record(0x007d,exportBytes(12,v=>{v.setUint16(0,c,true);v.setUint16(2,c,true);v.setUint16(4,(c===0?64:c===1?46:24)*256,true)})));
+  const sheet=[bof(0x10),record(0x0200,exportBytes(14,v=>{v.setUint32(4,rows.length,true);v.setUint16(10,widths.length,true)}))];
+  for(let c=0;c<widths.length;c++)sheet.push(record(0x007d,exportBytes(12,v=>{v.setUint16(0,c,true);v.setUint16(2,c,true);v.setUint16(4,widths[c]*256,true)})));
   if(rows.length>65536)throw Error('exportTooLarge');
   const merged=[];
   rows.forEach((row,r)=>{
-    const widths=row.length===1?[182]:[64,46,24,24,24];
-    const count=Math.max(1,...row.map((v,c)=>String(v).split('\n').reduce((n,line)=>n+Math.max(1,Math.ceil(line.length/(widths[c]-2))),0)));
-    sheet.push(record(0x0208,exportBytes(16,v=>{v.setUint16(0,r,true);v.setUint16(4,Math.max(1,row.length),true);v.setUint16(6,Math.min(8190,Math.max(360,count*280)),true);v.setUint32(12,0x0040,true)})));
-    if(row.length===1)merged.push(exportBytes(8,v=>{v.setUint16(0,r,true);v.setUint16(2,r,true);v.setUint16(6,4,true)}));
+    const headingWithDetail=row.length===2&&['title','section'].includes(styles.get(row));
+    const mergeFrom=headingWithDetail?1:row.length===1?0:-1;
+    const mergedWidth=mergeFrom>=0?widths.slice(mergeFrom).reduce((sum,width)=>sum+width,0):0;
+    const count=Math.max(1,...row.map((v,c)=>String(v).split('\n').reduce((n,line)=>n+Math.max(1,Math.ceil(line.length/((c===mergeFrom?mergedWidth:widths[c])-2))),0)));
+    sheet.push(record(0x0208,exportBytes(16,v=>{v.setUint16(0,r,true);v.setUint16(4,Math.max(1,row.length),true);v.setUint16(6,Math.min(8190,Math.max(styles.get(row)==='title'||r===0?550:360,count*280)),true);v.setUint32(12,0x0040,true)})));
+    if(mergeFrom>=0)merged.push(exportBytes(8,v=>{v.setUint16(0,r,true);v.setUint16(2,r,true);v.setUint16(4,mergeFrom,true);v.setUint16(6,widths.length-1,true)}));
   });
-  rows.forEach((row,r)=>row.forEach((value,c)=>{
-    const numeric=typeof value==='number';
-    const cell=exportBytes(6,v=>{v.setUint16(0,r,true);v.setUint16(2,c,true);v.setUint16(4,numeric?(Number.isInteger(value)?17:18):row.length===1||r===0?16:15,true)});
-    if(numeric)sheet.push(record(0x0203,exportJoin([cell,exportBytes(8,v=>v.setFloat64(0,value,true))])));
-    else sheet.push(record(0x00fd,exportJoin([cell,exportBytes(4,v=>v.setUint32(0,indices.get(String(value??'')),true))])));
-  }));
+  let columnRoles=[];
+  rows.forEach((row,r)=>{
+    if(!row.length)return;
+    if(tableRoles.has(row))columnRoles=tableRoles.get(row);
+    const role=styles.get(row)||(r===0?'title':row.length>1&&r%2?'band':'body');
+    const width=['title','section','header','total'].includes(role)?widths.length:row.length;
+    for(let c=0;c<width;c++){
+      const value=row[c],numeric=typeof value==='number';
+      let cellRole=numeric&&row.length===widths.length&&columnRoles[c]?columnRoles[c]:role;
+      if(cellRole==='totalColumn')cellRole=role==='total'?'boldTotal':role==='band'?'boldBand':'boldBody';
+      if(role==='section'&&row.length===2)cellRole=c===0?'subjectName':'sectionDetail';
+      // Each report table starts with a text label followed by numeric metrics.
+      const numericHeading=role==='header'&&c>0&&c<row.length;
+      const headingFormat=columnRoles[c]==='proxyReceived'?dividedHeader:rightHeader;
+      const format=numericHeading?headingFormat:formats[cellRole]+(numeric?(Number.isInteger(value)?1:2):0);
+      const cell=exportBytes(6,v=>{v.setUint16(0,r,true);v.setUint16(2,c,true);v.setUint16(4,format,true)});
+      if(c>=row.length)sheet.push(record(0x0201,cell));
+      else if(numeric)sheet.push(record(0x0203,exportJoin([cell,exportBytes(8,v=>v.setFloat64(0,value,true))])));
+      else sheet.push(record(0x00fd,exportJoin([cell,exportBytes(4,v=>v.setUint32(0,indices.get(String(value??'')),true))])));
+    }
+  });
   if(merged.length)sheet.push(record(0x00e5,exportJoin([exportBytes(2,v=>v.setUint16(0,merged.length,true)),...merged])));
   sheet.push(record(0x023e,exportBytes(18,v=>{v.setUint16(0,0x06b6,true);v.setUint16(10,64,true)})),record(0x000a));
   const offset=globals.reduce((n,p)=>n+p.length,0);globals[globals.length-2]=bound(offset);
@@ -464,12 +505,14 @@ async function downloadReport(format) {
       if(both){
         doc.title=t(section.query.get('source')==='proxy'?'proxy':'firewall');
         doc.metadata.push([t('reportFilterNote')]);
-        doc.rows.unshift([doc.title],[t('reportFilterNote')]);
+        const heading=[doc.title];
+        doc.styles.set(heading,'title');
+        doc.rows.unshift(heading,[t('reportFilterNote')]);
       }
       return doc;
     });
     const rows=docs.flatMap((doc,i)=>i?[[],...doc.rows]:doc.rows);
-    const content=format==='csv'?reportCSV(rows):format==='xls'?reportXLS(rows):reportPDF(docs,t,chartDateFormatter(snapshot.timeZone).format,bytes);
+    const content=format==='csv'?reportCSV(rows):format==='xls'?reportXLS(rows,new Map(docs.flatMap(doc=>[...doc.styles]))):reportPDF(docs,t,chartDateFormatter(snapshot.timeZone).format,bytes);
     const mime={csv:'text/csv;charset=utf-8',xls:'application/vnd.ms-excel',pdf:'application/pdf'}[format];
     const url=URL.createObjectURL(new Blob([content],{type:mime})),a=document.createElement('a');
     a.href=url;a.download='csa-traffic-'+(both?'complete-':'')+wallValue(new Date(snapshot.query.get('from')),snapshot.timeZone).slice(0,10)+'.'+format;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);

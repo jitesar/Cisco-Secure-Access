@@ -57,13 +57,28 @@ class TrafficTests(unittest.TestCase):
         with app.connect() as db:
             db.execute("INSERT INTO detailed_files VALUES ('log')")
             db.execute("INSERT INTO event_details VALUES ('log',1,'{}')")
+            db.execute("INSERT INTO metadata VALUES ('accessPolicyNames',?)",(json.dumps({'12':'Demo ACL'}),))
+            for n,source,ip in [(2,'firewall','192.0.2.2'),(3,'firewall','192.0.2.3'),(4,'proxy','192.0.2.3')]:
+                db.execute("INSERT INTO events VALUES ('log',?,?,?,?,'[]',5,9,'internet')",(n,source,now.timestamp()-100,ip))
+                db.execute("INSERT INTO event_details VALUES ('log',?,?)",(n,json.dumps({'fields':{'ruleid':'12'}})))
         coverage = app.poc_report(month,settings,False)
         self.assertTrue(coverage['ready'])
         self.assertFalse(coverage['full'])
         self.assertTrue(app.poc_report({'hours':'24'},settings,False)['full'])
         data = app.poc_report(dict(month,stamp=coverage['stamp']),settings,True)['reports']
         self.assertEqual(data[0]['addresses']['192.0.2.2']['proxy'],[1,100,20,0])
+        self.assertEqual(data[0]['ruleHits'],[{'id':'12','name':'Demo ACL','firewall':2,'proxy':1},
+                                               {'id':'','name':'','firewall':0,'proxy':1}])
+        self.assertEqual(data[1]['ruleHits'],[])
         self.assertEqual(data[1]['addresses'],{'192.0.2.18':{}})
+        fast = app.poc_report(dict(month,stamp=coverage['stamp'],aclHits='0'),settings,True)['reports']
+        self.assertEqual(fast,[dict(subject,ruleHits=None) for subject in data])
+        subset=app.poc_report(dict(month,stamp=coverage['stamp'],subjects='["Empty"]'),settings,True)
+        self.assertEqual(subset['reports'],[data[1]])
+        self.assertEqual(subset['subjects'],settings['subjects'][1:])
+        for names in ('[]','["Missing"]'):
+            with self.assertRaises(ValueError):
+                app.poc_report(dict(month,stamp=coverage['stamp'],subjects=names),settings,True)
         settings['subjects'][0]['name']='Changed'
         with self.assertRaisesRegex(ValueError,'pocChanged'):
             app.poc_report(dict(month,stamp=coverage['stamp']),settings,True)
@@ -108,7 +123,10 @@ class TrafficTests(unittest.TestCase):
         self.assertEqual(r['totals']['records'],1)
         item,=app.transfers(q)['items']
         self.assertEqual((item['scope'],item['mapped']),('internet',True))
-        self.assertEqual(app.unknown_rules({**q,'revision':r['revision']},app.DB),[{'id':'77','records':2,'bytes':6}])
+        self.assertEqual(app.rule_statistics({**q,'revision':r['revision']},app.DB,unknown_only=True),[{'id':'77','records':2,'bytes':6}])
+
+        hits=app.rule_statistics({**q,'revision':r['revision']},app.DB)
+        self.assertEqual(hits,[{'id':'77','records':r['totals']['records'],'bytes':3}])
 
     def test_report_reuses_hours_and_rechecks_changed_boundaries_and_revision(self):
         base=app.timestamp('2026-10-22T00:00:00Z')
@@ -321,7 +339,7 @@ class TrafficTests(unittest.TestCase):
             if column in ['received','sent']: return record[column]
             if column=='total': return None if record['sent'] is None and record['received'] is None else (record['sent'] or 0)+(record['received'] or 0)
             if column=='action': return f.get('action','').lower() or None
-            if column=='protocol': return {'6':'TCP (6)','17':'UDP (17)','1':'ICMP (1)'}.get(f.get('protocol'),f.get('protocol','')).lower() or None
+            if column=='protocol': return {'6':'TCP','17':'UDP','1':'ICMP'}.get(f.get('protocol'),f.get('protocol','')).lower() or None
             if not f.get('destinationip'):
                 return (7,f['hostname'],int(f['destinationport']),f['hostname']) if f.get('hostname') else None
             address=ipaddress.ip_address(f['destinationip'])
@@ -402,11 +420,13 @@ class TrafficTests(unittest.TestCase):
         with app.connect() as db:
             for i,port in enumerate(['443','80','5','']):
                 db.execute('INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?)',('ports',i,'firewall',epoch,'10.1.2.3','[]',1,1,'unknown'))
-                db.execute('INSERT INTO event_details VALUES (?,?,?)',('ports',i,json.dumps({'fields':{'destinationip':'192.0.2.1','destinationport':port},'truncated':[]})))
+                db.execute('INSERT INTO event_details VALUES (?,?,?)',('ports',i,json.dumps({'fields':{'destinationip':'192.0.2.1','destinationport':port,'applicationentityname':'Example' if port=='443' else ''},'truncated':[]})))
         params={'from':'2026-10-22T12:00:00Z','to':'2026-10-22T13:00:00Z','ip':'10.1.2.3','sort':'destination'}
         initial=app.transfers({**params,'direction':'asc'})
         self.assertEqual([r['port'] for r in initial['items']],['5','80','443',''])
         self.assertEqual([r['port'] for r in app.transfers({**params,'direction':'desc'})['items']],['443','80','5',''])
+        port_rows=app.transfers({**params,'sort':'port','direction':'asc'})['items']
+        self.assertEqual([(r['port'],r['application']) for r in port_rows],[('5',''),('80',''),('443','Example'),('','')])
         with app.connect() as db: db.execute("INSERT INTO metadata VALUES ('detailRevision','2')")
         self.assertRaisesRegex(ValueError,'transferSortChanged',app.transfers,{**params,'detailsRevision':initial['detailsRevision']})
         self.assertEqual(app.transfers({**params,'sort':'sent','detailsRevision':initial['detailsRevision']})['totals']['records'],4)
@@ -431,7 +451,7 @@ class TrafficTests(unittest.TestCase):
         with app.connect() as db:
             for i,(method,host) in enumerate([('POST','b.example.test'),('GET','a.example.test'),('HEAD','')]):
                 db.execute('INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?)',('proxy-sort',i,'proxy',epoch,'10.1.2.3','[]',1,2,'internet'))
-                db.execute('INSERT INTO event_details VALUES (?,?,?)',('proxy-sort',i,json.dumps({'fields':{'requestmethod':method,'hostname':host},'truncated':[]})))
+                db.execute('INSERT INTO event_details VALUES (?,?,?)',('proxy-sort',i,json.dumps({'fields':{'protocol':'6','requestmethod':method,'hostname':host},'truncated':[]})))
         params={'from':'2026-10-22T12:00:00Z','to':'2026-10-22T13:00:00Z','ip':'10.1.2.3','source':'proxy'}
         self.assertEqual([r['protocol'] for r in app.transfers({**params,'sort':'protocol','direction':'asc'})['items']],['GET','HEAD','POST'])
         self.assertEqual([r['hostname'] for r in app.transfers({**params,'sort':'destination','direction':'asc'})['items']],['a.example.test','b.example.test',''])
@@ -952,12 +972,17 @@ class SettingsTests(unittest.TestCase):
         with patch.object(app,'utc_now',return_value=dt.datetime(2026,10,22,13,tzinfo=app.UTC)):
             item,=app.transfers(query)['items']
             self.assertEqual((item['scope'],item['mapped']),('private',True))
+            event_query={**query,'event':str(item['id']),'eventRevision':item['eventRevision']}
+            self.assertEqual(app.transfers(event_query)['rule'],{'id':'1','scope':'private','name':''})
+        rows[0]['ruleName']='Engineering access'
         responses=[{'access_token':'example'},{'result':rows}]
         with patch.object(app,'policy_request',side_effect=responses*2) as request:
             initial=app.refresh_access_policy(data)
             self.assertEqual((initial['total'],initial['mapped']),(2,2))
             self.assertEqual(app.refresh_access_policy({'cacheId':data['cacheId']}),initial)
             self.assertEqual(request.call_args_list[2],request.call_args_list[0])
+        with patch.object(app,'utc_now',return_value=dt.datetime(2026,10,22,13,tzinfo=app.UTC)):
+            self.assertEqual(app.transfers(event_query)['rule']['name'],'Engineering access')
         self.assertTrue(app.public_settings()['hasPolicyCredentials'])
         self.assertNotIn('dummy',json.dumps(app.public_settings()))
         if app.os.name!='nt':

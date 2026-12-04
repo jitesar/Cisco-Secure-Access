@@ -2,7 +2,20 @@
 let transferState=null;
 const TRANSFER_FIELDS={timestamp:'Timestamp',direction:'Direction',protocol:'Protocol',sourceip:'Source IP',sourceport:'Source Port',destinationip:'Destination IP',destinationport:'Destination Port',fqdns:'FQDNs',hostname:'Hostname',servername:'Server Name',action:'Action',ruleid:'Rule ID',rulesetid:'Ruleset ID',firstpackettimestamp:'First Packet Timestamp',lastpackettimestamp:'Last Packet Timestamp',packetssent:'Packets Sent',packetsreceived:'Packets Received',bytessent:'Bytes Sent',bytesreceived:'Bytes Received',destinationcountry:'Destination Country',sourcecountry:'Source Country',awsregion:'AWS Region',datacenter:'Data Center',appid:'App ID',applicationids:'Application IDs',applicationentityname:'Application Entity Name',privateappgroupid:'Private App Group ID',privateflow:'Private Flow',trafficsource:'Traffic Source',internalclientip:'Internal Client IP',externalclientip:'External Client IP',requestmethod:'Request Method',url:'URL',statuscode:'Status Code',contenttype:'Content Type',requestsize:'Request Size',responsesize:'Response Size',responsebodysize:'Response Body Size',identities:'Identities',policyidentitylabel:'Policy Identity Label',identitytypes:'Identity Types',identitytype:'Identity Type',fwblockreason:'FW Block Reason',forwardingmethod:'Forwarding Method',egressip:'Egress IP',egress:'Egress'};
 
+function populateRuleFilter(select,selected){
+  const rules=Object.entries(current?.ruleNames||{}).filter(([,name])=>name).sort((a,b)=>a[1].localeCompare(b[1]));
+  const all=new Option(t('allRules'),'');
+  all.dataset.i18n='allRules';
+  const options=rules.map(([id,name],i)=>{
+    const duplicate=rules[i-1]?.[1]===name||rules[i+1]?.[1]===name;
+    return new Option(duplicate?name+' ('+id+')':name,id);
+  });
+  if(selected&&!rules.some(([id])=>id===selected))options.push(new Option(t('transferRuleNameMissing')+' ('+selected+')',selected));
+  select.replaceChildren(all,...options);
+  select.value=selected||'';
+}
 function setConnectionForm(form,values){
+  populateRuleFilter(form.elements.ruleid,values.ruleid);
   for(const key of ['scope',...connectionFields])form.elements[key].value=values[key]||(key==='scope'?'all':'');
   const proxy=(values.source||source)==='proxy';
   const protocol=form.elements.protocol;
@@ -93,7 +106,7 @@ async function fetchTransfers(){
 }
 function transferBytes(value){return value===null?t('transferMissingValue'):bytes(value)}
 function transferTotal(item){return item.sent===null&&item.received===null?t('transferMissingValue'):bytes((item.sent||0)+(item.received||0))+(item.sent===null||item.received===null?' *':'')}
-function transferProtocol(value){return ({'6':'TCP (6)','17':'UDP (17)','1':'ICMP (1)','58':'ICMPv6 (58)'})[value]||value||'—'}
+function transferProtocol(value){return ({'6':'TCP','17':'UDP','1':'ICMP','58':'ICMPv6'})[value]||value||'—'}
 function transferTime(ts){return displayTimestamp(ts*1000)}
 function transferFieldValue(key,value){
   if(['timestamp','firstpackettimestamp','lastpackettimestamp'].includes(key)){
@@ -119,18 +132,24 @@ async function toggleTransfer(item){
   if(state.details.has(item.id))return;
   state.details.set(item.id,{busy:true});
   const query=new URLSearchParams(state.query);query.set('event',item.id);query.set('eventRevision',item.eventRevision);query.set('hydrate','1');
-  try{const detail=await api('/api/transfers?'+query);if(transferState!==state)return;state.details.set(item.id,{data:detail});if(['destination','protocol','action'].includes(state.sort)&&detail.detailsRevision!==state.detailsRevision)state.sortStale=true;if(detail.available){const f=detail.fields;item.available=true;item.url=f.url||'';item.servername=f.servername||'';item.fqdns=f.fqdns||'';item.destination=f.destinationip||'';item.port=f.destinationport||'';item.hostname=(f.hostname||f.servername||f.fqdns||'').slice(0,500);item.protocol=f.protocol||f.requestmethod||'';item.action=f.action||''}}
+  try{const detail=await api('/api/transfers?'+query);if(transferState!==state)return;state.details.set(item.id,{data:detail});if(['destination','protocol','port','action'].includes(state.sort)&&detail.detailsRevision!==state.detailsRevision)state.sortStale=true;if(detail.available){const f=detail.fields;item.available=true;item.url=f.url||'';item.servername=f.servername||'';item.fqdns=f.fqdns||'';item.destination=f.destinationip||'';item.port=f.destinationport||'';item.application=f.applicationentityname||'';item.hostname=(f.hostname||f.servername||f.fqdns||'').slice(0,500);item.protocol=(state.query.get('source')==='proxy'?f.requestmethod:f.protocol)||'';item.action=f.action||''}}
   catch(e){if(transferState!==state)return;state.details.set(item.id,{failure:e.message});if(['transfersChanged','transferUnavailable'].includes(e.message))state.failure=e.message}
   if(transferState===state)renderTransfers();
 }
 function renderTransfers(){
   const state=transferState;if(!state)return;
   const q=state.query, data=state.data;
+  const proxy=q.get('source')==='proxy';
+  const columnCount=proxy?8:9;
+  const protocolLabel=document.querySelector('[data-transfer-sort="protocol"] [data-i18n]');
+  protocolLabel.dataset.i18n=proxy?'transferMethod':'transferProtocol';
+  protocolLabel.textContent=t(protocolLabel.dataset.i18n);
+  document.querySelector('[data-transfer-column="port"]').hidden=proxy;
   $('#transfers-title').textContent=t('transferTitle',{ip:state.ip||t('unknownIP')});
   $('#transfers-context').textContent=t(q.get('source')==='proxy'?'proxy':'firewall')+' · '+transferTime(new Date(q.get('from')).getTime()/1000)+' - '+transferTime(new Date(q.get('to')).getTime()/1000)+' · '+timeZone+'\n'+t('trafficType')+': '+t(({all:'allTraffic',internet:'internet',private:'private',unknown:'unknownTraffic'})[q.get('scope')])+(q.get('subnet')?' · '+t('csvIP')+': '+q.get('subnet'):'')+(q.get('identity')?' · '+t('identity')+': '+q.get('identity'):'');
   $('#transfers-destination-view').value=state.destinationView;$('#transfers-destination-view').disabled=state.busy;
   const destinationLabel=document.querySelector('[data-transfer-sort="destination"] [data-i18n]');
-  destinationLabel.dataset.i18n=state.destinationView==='server'?'transferDestinationServer':'transferDestination';destinationLabel.textContent=t(destinationLabel.dataset.i18n);
+  destinationLabel.dataset.i18n=state.destinationView==='server'?'transferDestinationServer':'transferIPView';destinationLabel.textContent=t(destinationLabel.dataset.i18n);
   for(const button of document.querySelectorAll('[data-transfer-sort]')){
     const active=button.dataset.transferSort===state.sort, next=active?(state.direction==='asc'?'desc':'asc'):defaultTransferDirection(button.dataset.transferSort);
     button.disabled=state.busy;button.classList.toggle('active',active);button.closest('th').setAttribute('aria-sort',active?(state.direction==='asc'?'ascending':'descending'):'none');
@@ -149,7 +168,7 @@ function renderTransfers(){
   const focused=document.activeElement?.dataset.transferId, scroll=$('#transfers-dialog').scrollTop;
   const tbody=$('#transfers-rows');tbody.replaceChildren();
   if(state.busy||!data)return;
-  if(!data.items.length){const row=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=8;cell.textContent=t('emptyTable');row.append(cell);tbody.append(row)}
+  if(!data.items.length){const row=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=columnCount;cell.textContent=t('emptyTable');row.append(cell);tbody.append(row)}
   for(const item of data.items){
     const tr=document.createElement('tr');tr.className='transfer-row';
     const first=document.createElement('td'),button=document.createElement('button');button.className='transfer-link';button.type='button';button.dataset.transferId=item.id;button.textContent=(state.expanded.has(item.id)?'▾ ':'▸ ')+transferTime(item.ts);button.setAttribute('aria-expanded',String(state.expanded.has(item.id)));if(state.expanded.has(item.id))button.setAttribute('aria-controls','transfer-detail-'+item.id);button.setAttribute('aria-label',t('transferExpand',{time:transferTime(item.ts)}));button.addEventListener('click',()=>toggleTransfer(item));first.append(button);tr.append(first);
@@ -158,17 +177,31 @@ function renderTransfers(){
     badge.className='traffic-badge traffic-'+scope;
     badge.textContent=scope==='private'?'Private':scope==='internet'?'Internet':t('unknownTraffic');
     tr.insertCell().append(badge);
-    for(const value of [transferDestination(item,state.destinationView),transferProtocol(item.protocol),item.action||'—',transferBytes(item.received),transferBytes(item.sent),transferTotal(item)]){const td=document.createElement('td');td.textContent=value;tr.append(td)}
+    const values=[transferDestination(item,state.destinationView),proxy?(item.protocol||'—'):transferProtocol(item.protocol)];
+    if(!proxy)values.push([item.port,item.application].filter(Boolean).join(' · ')||'—');
+    values.push(item.action||'—',transferBytes(item.received),transferBytes(item.sent),transferTotal(item));
+    for(const value of values){const td=document.createElement('td');td.textContent=value;tr.append(td)}
     tr.addEventListener('click',e=>{if(!e.target.closest('button'))toggleTransfer(item)});tbody.append(tr);
     if(!state.expanded.has(item.id))continue;
-    const detailRow=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=8;cell.className='transfer-detail';cell.id='transfer-detail-'+item.id;
+    const detailRow=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=columnCount;cell.className='transfer-detail';cell.id='transfer-detail-'+item.id;
     cell.append(transferDL([[t('sourceIP'),item.ip||t('unknownIP')],[t('identity'),item.identities.join(', ')||t('transferMissingValue')],[t('transferUTC'),displayTimestamp(item.ts*1000)],[t('csvReceived'),item.received===null?t('transferMissingValue'):item.received],[t('csvSent'),item.sent===null?t('transferMissingValue'):item.sent]]));
     const detail=state.details.get(item.id),message=document.createElement('p');message.className='transfer-note';
     if(!detail||detail.busy)message.textContent=t('transferLoading');
     else if(detail.failure){message.textContent=translateError(detail.failure);const retry=document.createElement('button');retry.type='button';retry.className='secondary';retry.textContent=t('transferRetry');retry.addEventListener('click',()=>{state.details.delete(item.id);state.expanded.delete(item.id);toggleTransfer(item)});cell.append(retry)}
     else if(!detail.data.available)message.textContent=t('transferLegacy');
     else{message.textContent=t('transferRawFields');cell.append(transferDL(Object.entries(detail.data.fields).map(([key,value])=>[TRANSFER_FIELDS[key]||key,transferFieldValue(key,value)])));if(detail.data.truncated.length){const warning=document.createElement('p');warning.textContent=t('transferTruncated',{fields:detail.data.truncated.map(k=>TRANSFER_FIELDS[k]||k).join(', ')});warning.className='transfer-note';cell.append(warning)}}
-    cell.prepend(message);detailRow.append(cell);tbody.append(detailRow);
+    cell.prepend(message);
+    const rule=detail?.data?.rule;
+    if(rule){
+      const badge=document.createElement('strong');
+      const action=String(detail.data.fields.action||item.action||'').trim().toUpperCase();
+      badge.className='transfer-policy-rule';
+      if(['ALLOW','ALLOWED'].includes(action))badge.classList.add('rule-allowed');
+      if(['DENY','DENIED','BLOCK','BLOCKED'].includes(action))badge.classList.add('rule-denied');
+      badge.textContent='Rule ID: '+(rule.name||t('transferRuleNameMissing'));
+      cell.prepend(badge);
+    }
+    detailRow.append(cell);tbody.append(detailRow);
   }
   if(focused)tbody.querySelector('[data-transfer-id="'+focused+'"]')?.focus({preventScroll:true});
   $('#transfers-dialog').scrollTop=scroll;

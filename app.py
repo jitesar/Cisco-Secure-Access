@@ -1054,7 +1054,7 @@ def start_sync(repair_details=False):
         RUNTIME_LOCK.release()
 
 
-def poc_report(params, settings, include_data):
+def poc_report(params, settings, include_data, progress=None):
     """Use one SQLite snapshot for the retention manifest and every report in the ZIP."""
     subjects = settings.get('subjects',[])
     now = utc_now()
@@ -1091,8 +1091,19 @@ def poc_report(params, settings, include_data):
             return result
         if not result['ready'] or params.get('stamp')!=stamp:
             raise ValueError('pocChanged')
+        if 'subjects' in params:
+            names=json.loads(params['subjects'])
+            if not isinstance(names,list) or not names or not all(isinstance(n,str) for n in names):
+                raise ValueError('pocSelectSubjects')
+            chosen=set(names)
+            subjects=[subject for subject in subjects if subject['name'] in chosen]
+            if len(subjects)!=len(chosen):
+                raise ValueError('pocChanged')
+            result['subjects']=subjects
         # Enumerate observed IPs, not entire IPv4 or IPv6 networks.
         addresses = set()
+        if progress:
+            progress(stage='addresses')
         for source in ('firewall','proxy'):
             ip = ''
             while True:
@@ -1102,7 +1113,16 @@ def poc_report(params, settings, include_data):
                 addresses.add(ip)
         reports = []
         assigned = set()
-        for subject in subjects:
+        include_hits=params.get('aclHits','1')!='0'
+        rule_names=cached_rule_names(db) if include_hits else {}
+        rule_column="coalesce(trim(CAST(json_extract(d.details,'$.fields.ruleid') AS TEXT)),'')" if include_hits else 'NULL'
+        detail_join='LEFT JOIN event_details d ON d.file=e.file AND d.rownum=e.rownum' if include_hits else ''
+        group_columns='1,2' if include_hits else '1'
+        traffic_sql=f"""SELECT CAST(e.ts/3600 AS INTEGER)*3600, {rule_column}, count(*),
+                        sum(coalesce(e.received,0)),sum(coalesce(e.sent,0)),sum(e.received IS NULL OR e.sent IS NULL)
+                        FROM events e {detail_join}
+                        WHERE e.source=? AND e.ip=? AND e.ts>=? AND e.ts<? GROUP BY {group_columns}"""
+        for subject_index,subject in enumerate(subjects,1):
             ranges = parse_ip_filter(subject['ips'])
             selected = {ip for ip in addresses if matches_ip(ip,ranges)}
             for token in re.split(r'[,;\s]+',subject['ips']):
@@ -1113,15 +1133,17 @@ def poc_report(params, settings, include_data):
             if assigned & selected:
                 raise ValueError('pocOverlap')
             assigned.update(selected)
-            ips,series = {},{}
+            ips,series,rule_hits = {},{},{}
             for ip in sorted(selected):
                 by_source = {}
                 for source in ('firewall','proxy'):
-                    rows = db.execute("""SELECT CAST(ts/3600 AS INTEGER)*3600,count(*),
-                        sum(coalesce(received,0)),sum(coalesce(sent,0)),sum(received IS NULL OR sent IS NULL)
-                        FROM events WHERE source=? AND ip=? AND ts>=? AND ts<? GROUP BY 1""",
+                    if progress:
+                        progress(stage='traffic',subject=subject['name'],index=subject_index,total=len(subjects),ip=ip,source=source)
+                    rows = db.execute(traffic_sql,
                         (source,ip,start.timestamp(),end.timestamp()))
-                    for hour,*values in rows:
+                    for hour,rule_id,*values in rows:
+                        if include_hits:
+                            rule_hits.setdefault(rule_id,Counter())[source]+=values[0]
                         totals = by_source.setdefault(source,[0]*4)
                         hourly = series.setdefault(hour,{}).setdefault(source,[0,0])
                         for i,value in enumerate(values):
@@ -1130,7 +1152,10 @@ def poc_report(params, settings, include_data):
                         hourly[1] += values[2]
                 if by_source or ip in re.split(r'[,;\s]+',subject['ips']):
                     ips[ip] = by_source
-            reports.append(dict(**subject,addresses=ips,series=series))
+            hits=[dict(id=rid,name=rule_names.get(rid,''),firewall=counts['firewall'],proxy=counts['proxy'])
+                  for rid,counts in rule_hits.items()]
+            hits.sort(key=lambda hit:(not hit['id'],-(hit['firewall']+hit['proxy']),hit['name'],hit['id']))
+            reports.append(dict(**subject,addresses=ips,series=series,ruleHits=hits if include_hits else None))
         result['reports'] = reports
         return result
 
@@ -1375,12 +1400,12 @@ def lookup_policy_rules(data):
                 if token_org!=org.group(1):
                     raise ValueError('policyOrg')
             scope=policy_scope(rule)
-            results.append({'id':rule_id,'scope':scope,'name':rule.get('ruleName',''),
+            results.append({'id':rule_id,'scope':scope,'name':rule.get('ruleName') or rule.get('name') or '',
                             'modified':rule.get('modifiedAt') or rule.get('createdAt') or ''})
         except PolicyResponseError as error:
             results.append({'id':rule_id,'scope':None,'error':str(error),'structure':error.structure})
             if isinstance(rule,dict) and str(rule.get('ruleId'))==rule_id and (not org or str(rule.get('organizationId'))==org.group(1)):
-                results[-1]['name']=rule.get('ruleName','')
+                results[-1]['name']=rule.get('ruleName') or rule.get('name') or ''
             if str(error).endswith('/429'):
                 for remaining in dict.fromkeys(ids):
                     if not any(r['id']==remaining for r in results):
@@ -1404,11 +1429,14 @@ def refresh_access_policy(data):
             raise ValueError(rule['error'])
         if rule['scope']:
             policy[rule['id']]=rule['scope']
+    names=json.dumps({r['id']:r['name'] for r in result['rules']},sort_keys=True)
     snapshot=json.dumps(policy,sort_keys=True)
     with connect(settings['database']) as db:
         db.execute('BEGIN IMMEDIATE')
         previous=db.execute("SELECT value FROM metadata WHERE key='accessPolicy'").fetchone()
-        if not previous or previous[0]!=snapshot:
+        old_names=db.execute("SELECT value FROM metadata WHERE key='accessPolicyNames'").fetchone()
+        if not previous or previous[0]!=snapshot or (old_names[0] if old_names else '{}')!=names:
+            db.execute("INSERT OR REPLACE INTO metadata VALUES ('accessPolicyNames',?)",(names,))
             db.execute("INSERT OR REPLACE INTO metadata VALUES ('accessPolicy',?)",(snapshot,))
             db.execute("INSERT INTO metadata VALUES ('cacheRevision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1")
         revision=db.execute("SELECT value FROM metadata WHERE key='cacheRevision'").fetchone()
@@ -1451,12 +1479,23 @@ def save_rule_mappings(data):
     return {'rules':clean}
 
 
-def scope_expression(db, source):
-    rules = rule_mappings(db) if source=='firewall' else []
-    snapshot=db.execute("SELECT value FROM metadata WHERE key='accessPolicy'").fetchone() if source=='firewall' else None
+def cached_rule_names(db):
+    row=db.execute("SELECT value FROM metadata WHERE key='accessPolicyNames'").fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def cached_policy_scopes(db):
+    snapshot=db.execute("SELECT value FROM metadata WHERE key='accessPolicy'").fetchone()
     policy=json.loads(snapshot[0]) if snapshot else {}
     # Older snapshots stored [modification timestamp, scope] for each Rule ID.
-    policy={key:(value[1] if isinstance(value,list) else value) for key,value in policy.items()}
+    return {key:(value[1] if isinstance(value,list) else value) for key,value in policy.items()}
+
+
+def scope_expression(db, source):
+    if source!='firewall':
+        return 'e.scope'
+    rules=rule_mappings(db)
+    policy=cached_policy_scopes(db)
     if not rules and not policy:
         return 'e.scope'
     by_id = {}
@@ -1503,14 +1542,14 @@ def connection_filters(params):
     return conditions,values
 
 
-def unknown_rules(params,database):
-    source,start,end,_,ranges,identity,_ = report_selection(params)
+def rule_statistics(params,database,*,unknown_only=False):
+    source,start,end,_,ranges,identity,scope = report_selection(params)
     with connect(database) as db:
         db.execute('BEGIN')
         revision = db.execute("SELECT value FROM metadata WHERE key='cacheRevision'").fetchone()
         if params.get('revision')!=(revision[0] if revision else '0'):
             raise ValueError('transfersChanged')
-        conditions = ['e.source=?','e.ts>=?','e.ts<?',"e.scope='unknown'"]
+        conditions = ['e.source=?','e.ts>=?','e.ts<?']
         values = [source,start.timestamp(),end.timestamp()]
         if ranges:
             db.create_function('CSA_MATCH_IP',1,lambda ip:matches_ip(ip,ranges))
@@ -1521,11 +1560,17 @@ def unknown_rules(params,database):
         extra,args=connection_filters(params)
         conditions.extend(extra)
         values.extend(args)
-        conditions.append("("+scope_expression(db,source)+")='unknown'")
-        rows = db.execute("""SELECT json_extract(d.details,'$.fields.ruleid') AS id,count(*) AS records,
+        if unknown_only:
+            conditions.append("e.scope='unknown'")
+            scope='unknown'
+        if scope!='all':
+            conditions.append('('+scope_expression(db,source)+')=?')
+            values.append(scope)
+        order='records DESC,id LIMIT 10' if unknown_only else 'id IS NULL,records DESC,id'
+        rows = db.execute("""SELECT NULLIF(trim(CAST(json_extract(d.details,'$.fields.ruleid') AS TEXT)),'') AS id,count(*) AS records,
                           sum(coalesce(e.sent,0)+coalesce(e.received,0)) AS bytes
                           FROM events e LEFT JOIN event_details d ON d.file=e.file AND d.rownum=e.rownum
-                          WHERE """+' AND '.join(conditions)+' GROUP BY id ORDER BY records DESC,id LIMIT 10',values)
+                          WHERE """+' AND '.join(conditions)+' GROUP BY id ORDER BY '+order,values)
         return [dict(row) for row in rows]
 
 
@@ -1561,18 +1606,26 @@ def report_part(key, calculate):
 
 REPORT_PROGRESS = {}
 
-def tracked_report(params, database):
+@contextmanager
+def report_progress(params):
     token = params.get('progressId','')
     if not re.fullmatch(r'[0-9a-f-]{36}',token):
-        return report(params,database)
-    def update(done,total,remaining):
+        yield None
+        return
+    def update(**state):
         with LOCK:
-            REPORT_PROGRESS[token] = dict(done=done,total=total,remaining=remaining,updated=time.monotonic())
+            REPORT_PROGRESS[token] = dict(state,updated=time.monotonic())
     try:
-        return report(params,database,update)
+        yield update
     finally:
         with LOCK:
             REPORT_PROGRESS.pop(token,None)
+
+
+def tracked_report(params, database):
+    with report_progress(params) as update:
+        progress = (lambda done,total,remaining: update(done=done,total=total,remaining=remaining)) if update else None
+        return report(params,database,progress)
 
 
 def report(params, database=None, progress=None):
@@ -1594,6 +1647,8 @@ def report(params, database=None, progress=None):
     with connect(database) as db:
         db.execute('BEGIN')
         bounds = history_bounds(db, source)
+        rule_names=cached_rule_names(db)
+        rule_scopes=cached_policy_scopes(db)
         last = db.execute("SELECT value FROM metadata WHERE key='lastSync'").fetchone()
         window = retention_settings(ACTIVE_SETTINGS or {})
         sync = db.execute("SELECT value FROM metadata WHERE key='retentionSync'").fetchone()
@@ -1705,7 +1760,7 @@ def report(params, database=None, progress=None):
                         break
                     remaining += seconds * sum(t for t,_ in observations) / sum(w for _,w in observations)
                 progress(completed,len(buckets),remaining)
-    return {'storage':disk_capacity(Path(database or DB)),'retentionAsOf':as_of[0] if as_of else None,'retention':window,'retentionPending':bool(retention_pending),'classification':breakdown if source=='firewall' else None,'totals': totals, 'series': list(buckets.values()), 'sourceCount':len(top), 'top': sorted(top.values(), key=lambda x: x['sent']+x['received'], reverse=True)[:top_limit], 'identities': sorted(options), 'coverage': bounds, 'lastSync': last[0] if last else None, 'subnet': subnet or None, 'revision': revision[0] if revision else '0'}
+    return {'ruleNames':rule_names,'ruleScopes':rule_scopes,'storage':disk_capacity(Path(database or DB)),'retentionAsOf':as_of[0] if as_of else None,'retention':window,'retentionPending':bool(retention_pending),'classification':breakdown if source=='firewall' else None,'totals': totals, 'series': list(buckets.values()), 'sourceCount':len(top), 'top': sorted(top.values(), key=lambda x: x['sent']+x['received'], reverse=True)[:top_limit], 'identities': sorted(options), 'coverage': bounds, 'lastSync': last[0] if last else None, 'subnet': subnet or None, 'revision': revision[0] if revision else '0'}
 
 
 def transfer_revision(row):
@@ -1727,8 +1782,8 @@ def transfer_destination_sort(value):
         return b'\x07'+value.casefold().encode('utf-8')
 
 
-TRANSFER_SORTS = {'time','scope','destination','protocol','action','received','sent','total'}
-TRANSFER_DETAIL_SORTS = {'destination','protocol','action'}
+TRANSFER_SORTS = {'time','scope','destination','protocol','port','action','received','sent','total'}
+TRANSFER_DETAIL_SORTS = {'destination','protocol','port','action'}
 
 
 def transfers(params, database=None):
@@ -1781,7 +1836,18 @@ def transfers(params, database=None):
             if row is None or params.get('eventRevision') != transfer_revision(row):
                 raise ValueError('transferUnavailable')
             detail = json.loads(row['details']) if row['details'] else {'fields':{},'truncated':[]}
-            return {'fields':detail['fields'],'truncated':detail['truncated'],'available':bool(row['details']),'detailsRevision':detail_revision}
+            rule_id=str(detail['fields'].get('ruleid',''))
+            matched=None
+            if rule_id:
+                policy_scope=cached_policy_scopes(db).get(rule_id)
+                name=cached_rule_names(db).get(rule_id,'')
+                if name or policy_scope in ('private','internet'):
+                    matched={'id':rule_id,'scope':policy_scope or 'unknown','name':name}
+                elif source=='firewall' and effective!='e.scope':
+                    manual=db.execute('SELECT CSA_RULE_SCOPE(?,?)',(rule_id,row['ts'])).fetchone()[0]
+                    if manual in ('private','internet'):
+                        matched={'id':rule_id,'scope':manual,'name':'','manual':True}
+            return {'rule':matched,'fields':detail['fields'],'truncated':detail.get('truncated',[]),'available':bool(row['details']),'detailsRevision':detail_revision}
         if sort in TRANSFER_DETAIL_SORTS and params.get('detailsRevision',detail_revision) != detail_revision:
             raise ValueError('transferSortChanged')
         part = params.get('part','full')
@@ -1800,9 +1866,10 @@ def transfers(params, database=None):
                               'server':['servername','fqdns','destinationip'],
                               'ip':['destinationip','hostname','servername','fqdns']}[destination_view]
         destination = 'CSA_IP_SORT(COALESCE('+','.join(field(k) for k in destination_fields)+'))'
-        protocol = 'COALESCE('+field('protocol')+','+field('requestmethod')+')'
-        protocol_label = "CASE "+protocol+" WHEN '6' THEN 'TCP (6)' WHEN '17' THEN 'UDP (17)' WHEN '1' THEN 'ICMP (1)' WHEN '58' THEN 'ICMPv6 (58)' ELSE "+protocol+' END'
-        expressions = {'time':'e.ts','scope':"NULLIF("+effective+",'unknown')",'destination':destination,'protocol':'LOWER('+protocol_label+')','action':'LOWER('+field('action')+')',
+        protocol_field = 'requestmethod' if source=='proxy' else 'protocol'
+        protocol = field(protocol_field)
+        protocol_label = "CASE "+protocol+" WHEN '6' THEN 'TCP' WHEN '17' THEN 'UDP' WHEN '1' THEN 'ICMP' WHEN '58' THEN 'ICMPv6' ELSE "+protocol+' END'
+        expressions = {'time':'e.ts','scope':"NULLIF("+effective+",'unknown')",'destination':destination,'protocol':'LOWER('+protocol_label+')','port':'CAST('+field('destinationport')+' AS INTEGER)','action':'LOWER('+field('action')+')',
                        'received':'e.received','sent':'e.sent','total':'CASE WHEN e.sent IS NULL AND e.received IS NULL THEN NULL ELSE COALESCE(e.sent,0)+COALESCE(e.received,0) END'}
         expression = expressions[sort]
         # Only allowlisted expressions/directions enter SQL. Unknown values stay
@@ -1836,10 +1903,10 @@ def transfers(params, database=None):
         detail = json.loads(row['details'])['fields'] if row['details'] else {}
         items.append({'id':row['event_id'],'eventRevision':transfer_revision(row),'ts':row['ts'],'ip':row['ip'],
                       'identities':json.loads(row['identities']),'sent':row['sent'],'received':row['received'],'scope':row['effective'],'mapped':row['scope']!=row['effective'],
-                      'destination':detail.get('destinationip',''),'port':detail.get('destinationport',''),
+                      'destination':detail.get('destinationip',''),'port':detail.get('destinationport',''),'application':detail.get('applicationentityname',''),
                       'url':detail.get('url',''),'servername':detail.get('servername',''),'fqdns':detail.get('fqdns',''),
                       'hostname':(detail.get('hostname') or detail.get('servername') or detail.get('fqdns',''))[:500],
-                      'protocol':detail.get('protocol') or detail.get('requestmethod',''),'action':detail.get('action',''),
+                      'protocol':detail.get(protocol_field,''),'action':detail.get('action',''),
                       'available':bool(row['details'])})
     return {'items':items,**summary,'page':page,'pageSize':50,'revision':revision,'detailsRevision':detail_revision,'sort':sort,'direction':direction,'destinationView':destination_view}
 
@@ -1881,6 +1948,32 @@ def hydrate_transfer(params, database):
         return transfers(params, database)
     finally:
         RUNTIME_LOCK.release()
+
+
+def save_poc_download(stream,length,name,directory):
+    if not re.fullmatch(r'PoC-Report-[0-9]{4}-[0-9]{2}-[0-9]{2}\.zip',name):
+        raise ValueError('settingsInvalid')
+    directory.mkdir(parents=True,exist_ok=True)
+    suffix=0
+    while True:
+        path=directory/(name if not suffix else f'{name[:-4]} ({suffix}).zip')
+        try:
+            fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+            break
+        except FileExistsError:
+            suffix+=1
+    try:
+        with os.fdopen(fd,'wb') as output:
+            while length:
+                chunk=stream.read(min(length,1024*1024))
+                if not chunk:
+                    raise ValueError('pocSaveError')
+                output.write(chunk)
+                length-=len(chunk)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return path.name
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1932,12 +2025,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('setupRequired')
                 params = dict(urllib.parse.parse_qsl(url.query))
                 if url.path.endswith('/data'):
-                    with settings_runtime():
-                        result = poc_report(params,dict(ACTIVE_SETTINGS or {}),True)
+                    with settings_runtime(), report_progress(params) as progress:
+                        result = poc_report(params,dict(ACTIVE_SETTINGS or {}),True,progress)
                 else:
                     result = poc_report(params,settings,False)
                 return self.send(200,result)
-            if url.path in ['/api/rules','/api/unknown-rules','/api/history','/api/report','/api/transfers']:
+            if url.path in ['/api/rules','/api/unknown-rules','/api/rule-hits','/api/history','/api/report','/api/transfers']:
                 params = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query, keep_blank_values=True).items()}
                 with LOCK:
                     if not ACTIVE_SETTINGS:
@@ -1949,8 +2042,8 @@ class Handler(BaseHTTPRequestHandler):
                         policy=db.execute("SELECT value FROM metadata WHERE key='accessPolicy'").fetchone()
                         return self.send(200,{'cacheId':selected_cache,'rules':rule_mappings(db),
                                               'policyCount':len(json.loads(policy[0])) if policy else None})
-                if url.path == '/api/unknown-rules':
-                    return self.send(200,unknown_rules(params,database))
+                if url.path in ('/api/unknown-rules','/api/rule-hits'):
+                    return self.send(200,rule_statistics(params,database,unknown_only=url.path=='/api/unknown-rules'))
                 if url.path == '/api/history':
                     with connect(database) as db:
                         bounds = history_bounds(db, params.get('source', 'firewall'))
@@ -1979,6 +2072,17 @@ class Handler(BaseHTTPRequestHandler):
         if not token.isascii() or not secrets.compare_digest(token, CSRF_TOKEN):
             return self.send(403, {'error':'settingsReload'})
         try:
+            if self.path=='/api/poc/download':
+                if self.headers.get_content_type()!='application/zip':
+                    return self.send(415,{'error':'pocSaveError'})
+                length=int(self.headers.get('Content-Length',0))
+                if not 0<length<=0xffffffff:
+                    return self.send(413,{'error':'pocSaveError'})
+                try:
+                    name=save_poc_download(self.rfile,length,self.headers.get('X-Report-Name',''),Path.home()/'Downloads')
+                except OSError:
+                    return self.send(500,{'error':'pocSaveError'})
+                return self.send(200,{'name':name})
             if self.path in ['/api/access-policy','/api/policy-lookup','/api/rules','/api/settings/window','/api/cache/prune','/api/settings/test','/api/settings','/api/settings/backup','/api/settings/restore']:
                 if self.headers.get('Content-Type','').split(';')[0].strip().lower() != 'application/json':
                     return self.send(415, {'error':'settingsInvalid'})
