@@ -64,11 +64,11 @@ function updateExportButtons(){document.querySelectorAll('[data-report-format]')
 function rate(n){return n>=1e6?fmt.format(n/1e6)+' Mb/s':n>=1000?fmt.format(n/1000)+' kb/s':fmt.format(n)+' b/s'}
 function bytes(n){if(!n)return '0 B';const units=['B','kB','MB','GB','TB'];const i=Math.min(4,Math.floor(Math.log(n)/Math.log(1000)));return fmt.format(n/1000**i)+' '+units[i]}
 function localValue(date){return wallValue(date)}
-function updateDateBounds(){const now=new Date();now.setSeconds(0,0);const earliest=new Date(now-30*86400000);for(const field of [$('#from'),$('#to')]){field.min=localValue(earliest);field.max=localValue(now)}}
+function updateDateBounds(){const now=new Date();now.setSeconds(0,0);const earliest=new Date(historyWindowStart());for(const field of [$('#from'),$('#to')]){field.min=localValue(earliest);field.max=localValue(now)}}
 function preset(hours){updateDateBounds();const end=new Date();end.setSeconds(0,0);$('#to').value=localValue(end);$('#from').value=localValue(new Date(end-hours*3600000));refreshIntervalFields();document.querySelectorAll('[data-hours]').forEach(b=>b.classList.toggle('selected',+b.dataset.hours===hours))}
 async function api(url,options){const response=await fetch(url,{...options,headers:{...(options?.body?{'Content-Type':'application/json'}:{}),...(options?.method&&options.method!=='GET'?{'X-CSRF-Token':connection.csrfToken||''}:{}),...options?.headers}});const data=await response.json();if(!response.ok)throw Error(data.error||'requestFailed');return data}
 function error(message){activeError=message;const rendered=message&&typeof message==='object'?t(message.key,{...message.vars,error:translateError(message.vars.error)}):translateError(message||'');$('#error').textContent=rendered;$('#error').hidden=!rendered}
-function params(){const from=zonedDate($('#from').value),to=zonedDate($('#to').value);if(!(to>from)||to-from>30*86400000)throw Error('rangeError');const now=new Date();now.setSeconds(0,0);if(from<new Date(now-30*86400000)||to>new Date())throw Error('windowError');const mode=$('#mode').value;const byIP=mode==='subnet'||mode==='subjects';if(mode==='subjects'&&!$('#subnet').value)throw Error('chooseSubjects');if(byIP&&!$('#subnet').value.trim())throw Error('ipRequired');if(mode==='identity'&&!$('#identity').value)throw Error('identityRequired');return new URLSearchParams({...activeConnectionFilters,topLimit:$('#top-limit').value,source,scope:$('#scope').value,from:from.toISOString(),to:to.toISOString(),subnet:byIP?$('#subnet').value.trim():'',identity:mode==='identity'?$('#identity').value:''})}
+function params(){const from=zonedDate($('#from').value),to=zonedDate($('#to').value);if(!(to>from)||to-from>30*86400000)throw Error('rangeError');if(from.getTime()<historyWindowStart()||to>new Date())throw Error('windowError');const mode=$('#mode').value;const byIP=mode==='subnet'||mode==='subjects';if(mode==='subjects'&&!$('#subnet').value)throw Error('chooseSubjects');if(byIP&&!$('#subnet').value.trim())throw Error('ipRequired');if(mode==='identity'&&!$('#identity').value)throw Error('identityRequired');return new URLSearchParams({...activeConnectionFilters,topLimit:$('#top-limit').value,source,scope:$('#scope').value,from:from.toISOString(),to:to.toISOString(),subnet:byIP?$('#subnet').value.trim():'',identity:mode==='identity'?$('#identity').value:''})}
 async function load(){
   setConnectionForm($('#top-connection-filters'),{...activeConnectionFilters,scope:$('#scope').value});
   if(!connection.configured)return;
@@ -87,6 +87,10 @@ async function load(){
   try{
     error('');
     updateDateBounds();
+    const selectedPeriod=document.querySelector('[data-hours].selected');
+    if(selectedPeriod&&zonedDate($('#from').value).getTime()<historyWindowStart()){
+      preset(Number(selectedPeriod.dataset.hours));
+    }
     const query=params();
     if(!historyPreview){
       setActivity('loadHistoryStage');

@@ -68,14 +68,45 @@ function openTransfers(ip){
   const top=current.top.find(row=>row.label===(ip||'Neznámá IP'));
   transferState={query,ip,top,page:1,sort:'time',direction:'desc',destinationView:query.get('source')==='proxy'?'server':'ip',detailsRevision:null,sortStale:false,data:null,busy:false,failure:'',sequence:0,expanded:new Set(),details:new Map()};
   setConnectionForm($('#transfer-connection-filters'),Object.fromEntries(query));
+  transferState.syncCutoff=current.retentionAsOf||current.lastSync;
   $('#transfers-dialog').showModal();fetchTransfers();
+}
+function updateTransferWindow(state){
+  const earliest=historyWindowStart();
+  if(Date.parse(state.query.get('to'))<=earliest)throw Error('transferExpired');
+  if(Date.parse(state.query.get('from'))>=earliest)return;
+  state.query.set('from',new Date(earliest).toISOString());
+  state.trimmed=true;
+  // The ranking and any pending summary cover the old interval.
+  state.top=null;
+  state.data=null;
+  state.summaryJob=null;
+  state.summaryError='';
+}
+function renderTransferCoverage(state){
+  const notes=[];
+  if(state.trimmed)notes.push(t('transferTrimmed',{from:displayTimestamp(state.query.get('from'))}));
+  if(!state.syncCutoff)notes.push(t('transferNoSync'));
+  else if(Date.parse(state.query.get('to'))>Date.parse(state.syncCutoff)){
+    notes.push(t('transferSyncGap',{time:displayTimestamp(state.syncCutoff)}));
+  }
+  if(lastStatus?.running)notes.push(t('transferSyncRunning'));
+  const notice=$('#transfers-coverage');
+  notice.hidden=!notes.length||state.failure==='transferExpired';
+  notice.textContent=notes.join(' ');
 }
 async function fetchTransfers(){
   const state=transferState;if(!state)return;
   const sequence=++state.sequence;state.busy=true;state.failure='';state.sortStale=false;state.expanded.clear();state.details.clear();renderTransfers();
-  const query=new URLSearchParams(state.query);query.set('page',state.page);query.set('sort',state.sort);query.set('direction',state.direction);query.set('destinationView',state.destinationView);if(state.page>1&&state.detailsRevision!==null)query.set('detailsRevision',state.detailsRevision);
-  query.set('part',state.top?'items':'preview');
   try{
+    updateTransferWindow(state);
+    const query=new URLSearchParams(state.query);
+    query.set('page',state.page);
+    query.set('sort',state.sort);
+    query.set('direction',state.direction);
+    query.set('destinationView',state.destinationView);
+    if(state.page>1&&state.detailsRevision!==null)query.set('detailsRevision',state.detailsRevision);
+    query.set('part',state.top?'items':'preview');
     const data=await api('/api/transfers?'+query);
     if(transferState!==state||sequence!==state.sequence)return;
     if(!data.totals&&state.top){
@@ -132,6 +163,14 @@ async function toggleTransfer(item){
   if(state.details.has(item.id))return;
   state.details.set(item.id,{busy:true});
   const query=new URLSearchParams(state.query);query.set('event',item.id);query.set('eventRevision',item.eventRevision);query.set('hydrate','1');
+  const earliest=historyWindowStart();
+  if(item.ts*1000<earliest){
+    state.details.set(item.id,{failure:'transferUnavailable'});
+    state.failure='transferUnavailable';
+    renderTransfers();
+    return;
+  }
+  if(Date.parse(query.get('from'))<earliest)query.set('from',new Date(earliest).toISOString());
   try{const detail=await api('/api/transfers?'+query);if(transferState!==state)return;state.details.set(item.id,{data:detail});if(['destination','protocol','port','action'].includes(state.sort)&&detail.detailsRevision!==state.detailsRevision)state.sortStale=true;if(detail.available){const f=detail.fields;item.available=true;item.url=f.url||'';item.servername=f.servername||'';item.fqdns=f.fqdns||'';item.destination=f.destinationip||'';item.port=f.destinationport||'';item.application=f.applicationentityname||'';item.hostname=(f.hostname||f.servername||f.fqdns||'').slice(0,500);item.protocol=(state.query.get('source')==='proxy'?f.requestmethod:f.protocol)||'';item.action=f.action||''}}
   catch(e){if(transferState!==state)return;state.details.set(item.id,{failure:e.message});if(['transfersChanged','transferUnavailable'].includes(e.message))state.failure=e.message}
   if(transferState===state)renderTransfers();
@@ -139,6 +178,7 @@ async function toggleTransfer(item){
 function renderTransfers(){
   const state=transferState;if(!state)return;
   const q=state.query, data=state.data;
+  renderTransferCoverage(state);
   const proxy=q.get('source')==='proxy';
   const columnCount=proxy?8:9;
   const protocolLabel=document.querySelector('[data-transfer-sort="protocol"] [data-i18n]');

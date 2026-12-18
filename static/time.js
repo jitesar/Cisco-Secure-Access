@@ -116,3 +116,6 @@ function initializeTimeZone(){
   });
   window.addEventListener('storage',event=>{if(event.key===TIME_ZONE_KEY){try{applyTimeZone(event.newValue||'Europe/Prague',false)}catch(e){error(e.message)}}});
 }
+function historyWindowStart(){
+  return Math.floor(Date.now()/60000)*60000-30*86400000;
+}

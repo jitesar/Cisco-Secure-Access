@@ -2,6 +2,11 @@
 // Shared keys keep static UI, live reports, chart and errors in the same locale.
 const MESSAGES = {
   cs: {
+    transferTrimmed:'Začátek výběru už je mimo posledních 30 dní. Přenosy a součty zobrazujeme od {from}.',
+    transferExpired:'Celý výběr už je starší než 30 dní. Pro zobrazení přenosů vyber novější období.',
+    transferSyncGap:'Poslední úplná synchronizace z S3 pokrývá období do {time}. Novější přenosy mohou chybět.',
+    transferNoSync:'Úplná synchronizace z S3 zatím nebyla potvrzena. Přenosy a součty mohou být neúplné.',
+    transferSyncRunning:'Probíhá synchronizace z S3. Přenosy a součty se ještě mohou změnit.',
     chooseSubjects:'Vyber alespoň jeden subjekt.', namedNetworks:'Pojmenované IP rozsahy',
     transferDestinationView:'Zobrazit cíl', transferServerView:'Server Name', transferIPView:'IP / hostname', transferDestinationServer:'Server Name',
     timeZoneTitle:'Zobrazení data a času', timeZoneLabel:'Časová zóna', timeZoneSave:'Uložit časovou zónu', timeZoneHint:'Zóna platí pro filtry, grafy, detaily i reporty. V češtině se datum zobrazuje v pořadí den, měsíc, rok a čas ve 24hodinovém formátu. Volba se ukládá v tomto prohlížeči.', timeZoneExample:'Ukázka: {example}', timeZoneSaved:'Časová zóna byla uložena.', timeZoneInvalid:'Neplatná časová zóna.', timeZoneStorage:'Časovou zónu nelze uložit do úložiště prohlížeče.', dstAmbiguous:'Tento místní čas se při změně letního času opakuje. Vyber hranici intervalu mimo opakovanou hodinu.',
@@ -69,6 +74,11 @@ const MESSAGES = {
     csvHour:'Hodina', csvReceived:'Přijaté bajty', csvSent:'Odeslané bajty', csvSource:'Zdroj', csvIP:'IP filtr', csvIdentity:'Identita', csvScope:'Druh provozu', csvFrom:'Filtr od', csvTo:'Filtr do', csvFilename:'csa-prenosy.csv',
   },
   en: {
+    transferTrimmed:'The selection now starts outside the last 30 days. Transfers and totals start at {from}.',
+    transferExpired:'The entire selection is now older than 30 days. Select a more recent period to view transfers.',
+    transferSyncGap:'The last complete S3 sync covered data up to {time}. Newer transfers may be missing.',
+    transferNoSync:'No complete S3 sync has been confirmed yet. Transfers and totals may be incomplete.',
+    transferSyncRunning:'S3 sync in progress. Transfers and totals may still change.',
     chooseSubjects:'Select at least one subject.', namedNetworks:'Named IP ranges',
     transferDestinationView:'Display destination', transferServerView:'Server Name', transferIPView:'IP / hostname', transferDestinationServer:'Server Name',
     backupTooLarge:'The backup exceeds the 16 MiB data limit. Reduce the saved filters.', backupFilterRollbackFailed:'Connection restore failed and the previous filters could not be written back to browser storage. Check storage permissions and saved filters.',

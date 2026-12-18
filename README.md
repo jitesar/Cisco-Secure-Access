@@ -82,7 +82,13 @@ Subnet filters match source IP addresses recorded in the logs. NAT may hide the 
 
 The **Top source IP addresses** table shows the top 20 addresses by default. Select 50, 100, 250 or 500 to show more. You can sort the displayed addresses by source IP, share, received bytes, sent bytes or total bytes. Select a header again to reverse direction; IP addresses use numeric ordering.
 
-Select a row or source IP in **Top source IP addresses** to open its individual log records. The detail panel preserves the displayed report's source, time interval, subnet/address filter, identity and traffic type. It shows 50 records per page. Select any column header to sort by time, destination, protocol/method, action, received bytes, sent bytes or total bytes. Select the same header again to reverse direction. The active column shows an arrow indicating the sort direction. Sorting applies to the full filtered result before pagination. IP addresses and destination ports use numeric ordering; missing values remain last in both directions.
+Select a row or source IP in **Top source IP addresses** to open its individual log records. The detail panel uses the report's source, time interval and filters. It shows 50 records per page.
+
+If the report stays open long enough for the start of the interval to fall outside the **rolling 30-day window**, the panel shows the adjusted start time and recalculates totals for the remaining interval. The original end time stays fixed. If the entire interval has expired, select a more recent period.
+
+An amber notice shows the cutoff of the **last complete S3 sync** when the selected period extends beyond it. Newer transfers may be missing. The panel also flags a sync in progress or a missing initial sync. You can still browse cached records.
+
+Select a column header to sort all matching records before pagination. Select it again to reverse the direction. An arrow marks the active sort. IP addresses and destination ports sort numerically, with missing values last in both directions.
 
 **Display destination** switches between **Server Name** and **IP / hostname**. Web proxy lists open in Server Name mode, showing the actual destination server (for example `grafana.com`), then FQDNs or the destination IP if unavailable. The proxy Hostname and full URL are excluded in this mode; the original URL remains available in the expanded record details. Sorting the destination header follows the selected display mode across all pages.
 

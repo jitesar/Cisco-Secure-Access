@@ -150,3 +150,12 @@ fieldset{border:0;padding:0;margin:0;min-width:0}#filtercontrols{width:100%}fiel
 .acl-hits-controls .settings-hint{margin:0}
 
 #acl-hits-status.stale{color:#f4c679}
+#transfers-coverage {
+  margin: 8px 0 14px;
+  padding: 9px 13px;
+  border-left: 3px solid #e8b458;
+  background: #e8b45812;
+  color: #ffda96;
+  font-size: 13px;
+  line-height: 1.55;
+}
